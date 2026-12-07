@@ -1,0 +1,622 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Drag Racer</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+  html, body { margin: 0; background: #0e0e14; color: #ddd; font-family: system-ui, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; }
+  #game { width: min(100vw, 960px); aspect-ratio: 16 / 9; }
+  #game canvas { display: block; }
+  p { max-width: 900px; margin: 10px 14px; font-size: 14px; line-height: 1.4; color: #aab; }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<p>Hold your nerve at the lights: press <b>Space</b> (or tap) the moment the green light comes on. Then press it again to shift gears when the needle is in the green zone. <b>N</b> (or Shift) fires your one nitrous boost. <b>M</b> turns the sound off.</p>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/phaser/4.2.1/phaser.min.js"></script>
+<script>
+// =====================================================================
+// DRAG RACER
+// A quarter-mile race against an AI driver. The "physics" is a small hand-made simulation
+// (class Racer below): a car has a speed, a gear, and an engine that makes the most power
+// when the rev needle is in the sweet spot.
+// =====================================================================
+const W = 640, H = 360;
+const PX_PER_M = 6;                     // how many screen pixels one metre of track is
+const START_X = 200;                    // where the start line is in the world
+const LEN = 402;                        // a quarter mile, in metres
+const FINISH_X = START_X + LEN * PX_PER_M;
+
+// --- Car tuning ----------------------------------------------------
+const GEAR_TOP   = [32, 50, 68, 84, 100];       // speed (m/s) where each gear reaches the red line
+const GEAR_ACCEL = [15, 12, 10.5, 9.2, 8.4];    // best acceleration (m/s^2) in each gear
+const DRAG = 0.00045;                           // air resistance
+const IDLE = 0.22;                              // needle position when the engine idles
+const SHIFT_LOCK = 0.12;                        // seconds you lose with no power during a shift
+const NITRO_SECONDS = 1.8, NITRO_BOOST = 1.3;
+
+// How much of its best power the engine makes at a given needle position (0 to about 1.1):
+// the most near 0.92, less when it is low or "bouncing off the limiter" above 1.0
+function powerCurve(r) {
+  if (r > 1.0) return 0.25;
+  return 0.35 + 0.65 * Math.exp(-Math.pow((r - 0.92) / 0.30, 2));
+}
+
+class Racer {
+  constructor(power) {
+    this.power = power;          // 1.0 = the player's car; the AI cars are a bit weaker or stronger
+    this.d = 0;                  // distance travelled (metres)
+    this.v = 0;                  // speed (metres per second)
+    this.gear = 0;               // 0 = first gear ... 4 = fifth gear
+    this.lock = 0;               // time left in a shift when there is no power
+    this.boost = 0;              // time left of the bonus from a perfect shift
+    this.nitroLeft = 0; this.nitroUsed = false;
+    this.launched = false; this.launchBonus = 1;
+    this.et = 0;                 // elapsed time since launching
+    this.finished = false; this.finishEt = 0;
+    this.topSpeed = 0; this.accel = 0; this.limiter = false;
+  }
+
+  get rpm() {                    // the rev needle, 0 to 1 (a bit more is "over the limiter")
+    if (!this.launched) return IDLE;
+    return Math.max(IDLE, this.v / GEAR_TOP[this.gear]);
+  }
+
+  launch(reaction) {             // reaction = seconds after the green light
+    this.launched = true;
+    this.launchBonus = reaction < 0.25 ? 1.15 : 1;   // a quick reaction gives a better launch
+  }
+
+  // Try to change up a gear. Returns how good the shift was, or null if you can't shift now.
+  shift() {
+    if (!this.launched || this.finished || this.gear >= 4 || this.lock > 0) return null;
+    const r = this.rpm;
+    const rating = r > 1.0 ? 'late' : r >= 0.92 ? 'perfect' : r >= 0.80 ? 'good' : 'early';
+    this.gear += 1;
+    this.lock = SHIFT_LOCK;
+    if (rating === 'perfect') this.boost = 0.8;
+    return rating;
+  }
+
+  nitro() {
+    if (!this.launched || this.finished || this.nitroUsed) return false;
+    this.nitroUsed = true; this.nitroLeft = NITRO_SECONDS;
+    return true;
+  }
+
+  update(dt) {
+    if (!this.launched) return;
+    this.et += dt;
+    if (this.finished) {                       // after the line: brake
+      this.v = Math.max(0, this.v - 22 * dt);
+      this.d += this.v * dt;
+      this.accel = 0;
+      return;
+    }
+    let a = 0;
+    if (this.lock > 0) {
+      this.lock -= dt;
+    } else {
+      let r = this.v / GEAR_TOP[this.gear];
+      if (this.gear === 0) r = Math.max(r, 0.62);     // the clutch slips a bit at the start
+      this.limiter = r > 1.0;
+      a = GEAR_ACCEL[this.gear] * powerCurve(r) * this.power;
+      if (this.gear === 0 && this.et < 1.2) a *= this.launchBonus;
+      if (this.boost > 0) a *= 1.05;
+      if (this.nitroLeft > 0) a *= NITRO_BOOST;
+    }
+    this.boost = Math.max(0, this.boost - dt);
+    this.nitroLeft = Math.max(0, this.nitroLeft - dt);
+    a -= DRAG * this.v * this.v;
+    this.accel = a;
+    this.v = Math.max(0, this.v + a * dt);
+    this.d += this.v * dt;
+    this.topSpeed = Math.max(this.topSpeed, this.v);
+    if (this.d >= LEN) {
+      this.finished = true;
+      this.finishEt = this.et - (this.d - LEN) / Math.max(this.v, 1);   // the exact moment we crossed
+    }
+  }
+}
+
+// The computer driver: shifts near the top of the rev range (with some human-like mistakes) and uses nitrous
+class AiDriver {
+  constructor(skill) { this.skill = skill; this.target = this.pickTarget(); }
+  pickTarget() { return this.skill.shiftRpm + (Math.random() - 0.5) * this.skill.mistake; }
+  update(racer) {
+    if (!racer.launched || racer.finished) return;
+    if (racer.gear < 4 && racer.rpm >= this.target) { if (racer.shift()) this.target = this.pickTarget(); }
+    if (!racer.nitroUsed && racer.v > 38) racer.nitro();
+  }
+}
+
+// The opponents, easiest first. react = how fast they react to the green light (seconds).
+const OPPONENTS = [
+  { name: 'Rookie Rick',  car: 'sport-white',   power: 0.92, react: 0.32, shiftRpm: 0.88, mistake: 0.12 },
+  { name: 'Street Sam',   car: 'muscle-yellow', power: 0.96, react: 0.26, shiftRpm: 0.92, mistake: 0.09 },
+  { name: 'Champ Chloe',  car: 'sport-blue',    power: 0.99, react: 0.21, shiftRpm: 0.94, mistake: 0.06 },
+];
+
+// ---------------------------------------------------------------
+// Best time: saved in the browser so it survives refreshes
+// ---------------------------------------------------------------
+const BEST_KEY = 'dragRacerBestET';
+let bestET = 0;
+try { bestET = parseFloat(localStorage.getItem(BEST_KEY) || '0') || 0; } catch (e) { /* storage blocked: just skip saving */ }
+function saveBest() { try { localStorage.setItem(BEST_KEY, String(bestET)); } catch (e) { /* ignore */ } }
+
+// ---------------------------------------------------------------
+// Sound: made with the browser's Web Audio, so there are no sound files
+// ---------------------------------------------------------------
+let muted = false;
+addEventListener('keydown', e => { if (e.code === 'KeyM') { muted = !muted; Sound.applyMute(); } });
+
+const Sound = {
+  ctx: null, engine: null, engineGain: null, lowpass: null,
+
+  start(scene) {       // call from a tap or key press (browsers block sound until then)
+    const ctx = scene.sound && scene.sound.context;
+    if (!ctx) return;
+    this.ctx = ctx;
+    try { if (ctx.state === 'suspended') ctx.resume(); } catch (e) { /* ignore */ }
+    if (!this.engine) {
+      try {
+        this.engine = ctx.createOscillator(); this.engine.type = 'sawtooth'; this.engine.frequency.value = 50;
+        this.lowpass = ctx.createBiquadFilter(); this.lowpass.type = 'lowpass'; this.lowpass.frequency.value = 500;
+        this.engineGain = ctx.createGain(); this.engineGain.gain.value = 0;
+        this.engine.connect(this.lowpass); this.lowpass.connect(this.engineGain); this.engineGain.connect(ctx.destination);
+        this.engine.start();
+      } catch (e) { this.engine = null; }
+    }
+  },
+
+  // Engine note follows the rev needle (rpm 0..1.1). on=false silences it.
+  setEngine(on, rpm, limiter) {
+    if (!this.engine || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const jitter = limiter ? (Math.random() - 0.5) * 30 : 0;
+    this.engine.frequency.setTargetAtTime(48 + rpm * 120 + jitter, now, 0.03);
+    this.lowpass.frequency.setTargetAtTime(380 + rpm * 900, now, 0.05);
+    this.engineGain.gain.setTargetAtTime(on && !muted ? 0.05 + rpm * 0.05 : 0, now, 0.05);
+  },
+
+  applyMute() { if (muted && this.engineGain && this.ctx) this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02); },
+
+  // One short beep: f = pitch (Hz), to = pitch to slide to, d = length (seconds)
+  beep(f, d, type = 'square', vol = 0.06, to = null) {
+    if (muted || !this.ctx) return;
+    try {
+      const t = this.ctx.currentTime, osc = this.ctx.createOscillator(), g = this.ctx.createGain();
+      osc.type = type; osc.frequency.setValueAtTime(f, t);
+      if (to) osc.frequency.exponentialRampToValueAtTime(to, t + d);
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+      osc.connect(g); g.connect(this.ctx.destination); osc.start(t); osc.stop(t + d + 0.02);
+    } catch (e) { /* sound is optional */ }
+  },
+  amber()  { this.beep(620, 0.16); },
+  green()  { this.beep(1040, 0.45); },
+  foul()   { this.beep(140, 0.7, 'sawtooth', 0.08); },
+  shift(r) { this.beep(r === 'perfect' ? 330 : r === 'good' ? 240 : 130, 0.08, 'square', 0.07); },
+  nitro()  { this.beep(180, 0.7, 'sawtooth', 0.07, 900); },
+  win()    { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => this.beep(f, 0.18, 'square', 0.07), i * 130)); },
+  lose()   { [392, 330, 262].forEach((f, i) => setTimeout(() => this.beep(f, 0.25, 'triangle', 0.08), i * 180)); },
+};
+
+// Show the on-screen buttons once a finger touches the screen
+let usingTouch = false;
+addEventListener('pointerdown', e => { if (e.pointerType === 'touch') usingTouch = true; }, { capture: true });
+addEventListener('keydown', () => { usingTouch = false; });
+
+// ---------------------------------------------------------------
+// Small helpers
+// ---------------------------------------------------------------
+const FONT = 'system-ui, "Segoe UI", sans-serif';
+const fmt = (n, d = 2) => n.toFixed(d);
+
+// ---------------------------------------------------------------
+// Start screen
+// ---------------------------------------------------------------
+class MenuScene extends Phaser.Scene {
+  constructor() { super('menu'); }
+
+  preload() {
+    for (const name of ['muscle-red', 'muscle-yellow', 'sport-blue', 'sport-white']) {
+      this.load.image(name, 'assets/cars/' + name + '.png');
+    }
+    this.load.image('wheel', 'assets/cars/wheel.png');
+  }
+
+  create() {
+    for (const k of ['muscle-red', 'muscle-yellow', 'sport-blue', 'sport-white', 'wheel']) {
+      if (this.textures.exists(k)) this.textures.get(k).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    }
+    // sky bands
+    const bands = [0x0b0f2a, 0x1b1f4a, 0x3a2a63, 0x7a3a6a, 0xc0546a];
+    bands.forEach((c, i) => this.add.rectangle(W / 2, i * 50 + 25, W, 50, c));
+    this.add.rectangle(W / 2, 290, W, 140, 0x2e2e38);
+    this.add.rectangle(W / 2, 222, W, 4, 0xffcf40);
+    for (let x = 0; x < W; x += 64) this.add.rectangle(x + 16, 330, 32, 4, 0xffffff, 0.8);
+
+    this.add.text(W / 2, 62, 'DRAG RACER', { fontFamily: FONT, fontSize: '58px', fontStyle: 'bold', color: '#ffd54a', stroke: '#2a0e00', strokeThickness: 8 }).setOrigin(0.5);
+    this.add.text(W / 2, 112, 'a quarter mile. one shot at glory.', { fontFamily: FONT, fontSize: '17px', fontStyle: 'italic', color: '#ffe9c0' }).setOrigin(0.5);
+
+    // two cars side by side, with wheels
+    const cars = [['muscle-red', 90, 280], ['sport-blue', 340, 310]];
+    for (const [key, x, y] of cars) {
+      this.add.image(x + 96 * 1.5, y, key).setOrigin(1, 1).setScale(1.5);
+      for (const wx of [20, 75]) this.add.image(x + (wx - 96) * 1.5 + 96 * 1.5, y - 7 * 1.5, 'wheel').setScale(1.5);
+    }
+
+    this.add.text(W / 2, 168, bestET > 0 ? 'Best time: ' + fmt(bestET) + ' s' : 'No time set yet', { fontFamily: FONT, fontSize: '18px', color: '#ffffff', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5);
+
+    const start = this.add.text(W / 2, 214, usingTouch ? 'Tap to race' : 'Press Space or tap to race', { fontFamily: FONT, fontSize: '26px', fontStyle: 'bold', color: '#ffffff', stroke: '#000', strokeThickness: 5 }).setOrigin(0.5);
+    this.tweens.add({ targets: start, alpha: 0.35, duration: 700, yoyo: true, repeat: -1 });
+    this.add.text(W / 2, 342, 'Space / tap: launch and shift     N: nitrous     M: sound on/off', { fontFamily: FONT, fontSize: '13px', color: '#ddd', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5);
+
+    this.keys = this.input.keyboard.addKeys('SPACE,ENTER,UP');
+    this.input.on('pointerdown', () => this.go());
+    this.started = false;
+  }
+
+  go() {
+    if (this.started) return;
+    this.started = true;
+    Sound.start(this);          // this tap or key press is what lets the browser play sound
+    this.scene.start('race', { opp: 0 });
+  }
+
+  update() {
+    if (Phaser.Input.Keyboard.JustDown(this.keys.SPACE) || Phaser.Input.Keyboard.JustDown(this.keys.ENTER)) this.go();
+  }
+}
+
+// ---------------------------------------------------------------
+// The race
+// ---------------------------------------------------------------
+class RaceScene extends Phaser.Scene {
+  constructor() { super('race'); }
+
+  init(data) { this.oppIndex = Math.min((data && data.opp) || 0, OPPONENTS.length - 1); }
+
+  // Pictures drawn in code (no image files needed): grandstand crowd, asphalt, finish checkers
+  makeTextures() {
+    if (this.textures.exists('stands')) return;
+    const rnd = Phaser.Math.RND;
+    let g = this.add.graphics();
+    g.fillStyle(0x23232e, 1); g.fillRect(0, 0, 256, 70);
+    const shirts = [0xe53935, 0x1e88e5, 0xfdd835, 0x43a047, 0xffffff, 0xff7043, 0x8e24aa];
+    for (let row = 0; row < 7; row++) for (let x = 0; x < 256; x += 8) {
+      g.fillStyle(0x3a3a48, 1); g.fillRect(x, 10 + row * 8 + 6, 8, 2);
+      g.fillStyle(0xf0c8a0, 1); g.fillRect(x + 2, 10 + row * 8, 4, 3);                       // a head
+      g.fillStyle(rnd.pick(shirts), 1); g.fillRect(x + 1, 10 + row * 8 + 3, 6, 4);          // a shirt
+    }
+    g.fillStyle(0x15151c, 1); g.fillRect(0, 0, 256, 8);                                       // roof shadow
+    g.generateTexture('stands', 256, 70); g.destroy();
+
+    g = this.add.graphics();
+    g.fillStyle(0x3b3b46, 1); g.fillRect(0, 0, 128, 140);
+    for (let i = 0; i < 70; i++) { g.fillStyle(rnd.pick([0x44444f, 0x34343d, 0x4c4c58]), 1); g.fillRect(rnd.between(0, 126), rnd.between(0, 138), 2, 2); }
+    g.fillStyle(0xffffff, 0.85); g.fillRect(0, 96, 32, 3); g.fillRect(64, 96, 32, 3);        // dashed lane line
+    g.fillStyle(0xffcf40, 1); g.fillRect(0, 0, 128, 3);                                       // yellow edge line (far)
+    g.fillStyle(0xffffff, 1); g.fillRect(0, 137, 128, 3);                                     // white edge line (near)
+    g.generateTexture('asphalt', 128, 140); g.destroy();
+
+    g = this.add.graphics();
+    g.fillStyle(0xffffff, 1); g.fillRect(0, 0, 12, 12);
+    g.fillStyle(0x111111, 1); g.fillRect(0, 0, 6, 6); g.fillRect(6, 6, 6, 6);
+    g.generateTexture('checker', 12, 12); g.destroy();
+  }
+
+  create() {
+    this.makeTextures();
+    this.opp = OPPONENTS[this.oppIndex];
+    this.t = 0;                      // our own clock, in seconds
+    this.state = 'ready';            // ready -> tree -> racing -> done
+    this.treeStart = 1.4 + Math.random() * 0.9;   // when the first amber comes on (after the "ready" pause)
+    this.greenAt = this.treeStart + 2.0;
+    this.litAmbers = 0; this.greenLit = false;
+    this.fouled = false; this.reaction = null;
+    this.shiftCounts = { perfect: 0, good: 0, early: 0, late: 0 };
+    this.resultShown = false; this.doneAt = null;
+
+    this.player = new Racer(1.0);
+    this.rival = new Racer(this.opp.power);
+    this.ai = new AiDriver(this.opp);
+    this.aiLaunchAt = this.greenAt + this.opp.react + Math.random() * 0.1;
+
+    // --- the world ---
+    for (let i = 0; i < 6; i++) this.add.rectangle(W / 2, i * 26 + 13, W, 26, [0x4aa3ff, 0x6bb6ff, 0x8cc6ff, 0xa9d4ff, 0xc3e0ff, 0xd9ecff][i]).setScrollFactor(0);
+    this.stands = this.add.tileSprite(W / 2, 118, W, 70, 'stands').setScrollFactor(0);
+    this.add.rectangle(W / 2, 156, W, 10, 0x8a8a96).setScrollFactor(0);
+    this.road = this.add.tileSprite(W / 2, 230, W, 140, 'asphalt').setScrollFactor(0);
+    this.add.rectangle(W / 2, 312, W, 28, 0x55556a).setScrollFactor(0);          // barrier in front
+    this.add.rectangle(W / 2, 330, W, 60, 0x14141c).setScrollFactor(0).setDepth(40);   // dashboard strip
+
+    // start line, finish line and distance signs
+    this.add.rectangle(START_X + 3, 230, 6, 140, 0xffffff).setDepth(2);
+    this.add.tileSprite(FINISH_X, 230, 12, 140, 'checker').setDepth(2);
+    const sign = (x, label) => {
+      this.add.rectangle(x, 168, 4, 24, 0x666672).setDepth(3);
+      this.add.rectangle(x, 150, 70, 20, 0x222230).setStrokeStyle(2, 0xffffff).setDepth(3);
+      this.add.text(x, 150, label, { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#ffffff' }).setOrigin(0.5).setDepth(4);
+    };
+    sign(START_X + 30, 'START');
+    sign(START_X + 201 * PX_PER_M, '1/8 MILE');
+    sign(FINISH_X - 40, 'FINISH');
+
+    // --- the cars (the front bumper is the sprite's right edge) ---
+    this.makeCar = (key, baseY, depth) => {
+      const shadow = this.add.ellipse(0, baseY + 1, 90, 8, 0x000000, 0.35).setDepth(depth - 1);
+      const body = this.add.image(0, baseY, key).setOrigin(1, 1).setDepth(depth);
+      const wheels = [20, 75].map(wx => this.add.image(0, baseY - 7, 'wheel').setDepth(depth + 1));
+      const flame = this.add.graphics().setDepth(depth - 1);
+      return { shadow, body, wheels, flame, baseY, depth };
+    };
+    this.rivalCar = this.makeCar(this.opp.car, 236, 20);
+    this.playerCar = this.makeCar('muscle-red', 286, 30);
+    this.popups = [];
+
+    // --- HUD (fixed on screen) ---
+    const hud = (o) => o.setScrollFactor(0).setDepth(60);
+    this.treeG = hud(this.add.graphics());
+    this.timeText = hud(this.add.text(10, 8, '', { fontFamily: FONT, fontSize: '20px', fontStyle: 'bold', color: '#ffffff', stroke: '#000', strokeThickness: 4 }));
+    this.nameText = hud(this.add.text(W - 10, 8, 'vs ' + this.opp.name, { fontFamily: FONT, fontSize: '16px', color: '#ffffff', stroke: '#000', strokeThickness: 4 }).setOrigin(1, 0));
+    this.speedText = hud(this.add.text(W / 2, 296, '', { fontFamily: FONT, fontSize: '22px', fontStyle: 'bold', color: '#ffffff', stroke: '#000', strokeThickness: 4 }).setOrigin(0.5));
+    this.gearText = hud(this.add.text(120, 332, '', { fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#ffd54a' }).setOrigin(0.5));
+    this.nitroText = hud(this.add.text(520, 332, '', { fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#7fe9ff' }).setOrigin(0.5));
+    this.bigText = hud(this.add.text(W / 2, 175, '', { fontFamily: FONT, fontSize: '40px', fontStyle: 'bold', color: '#ffffff', stroke: '#000', strokeThickness: 7, align: 'center' }).setOrigin(0.5)).setDepth(70);
+    this.tachG = hud(this.add.graphics());
+    this.progG = hud(this.add.graphics());
+
+    // touch buttons (shown once you touch the screen)
+    this.touchObjs = [];
+    const circle = (x, y, r, label) => {
+      const c = hud(this.add.circle(x, y, r, 0xffffff, 0.25)).setStrokeStyle(3, 0xffffff, 0.7).setDepth(80);
+      const t = hud(this.add.text(x, y, label, { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#ffffff' }).setOrigin(0.5)).setDepth(81);
+      this.touchObjs.push(c, t);
+    };
+    circle(586, 322, 34, 'SHIFT');
+    circle(54, 322, 28, 'NITRO');
+
+    this.keys = this.input.keyboard.addKeys({ space: 'SPACE', up: 'UP', n: 'N', shift: 'SHIFT', down: 'DOWN', enter: 'ENTER' });
+    this.input.on('pointerdown', p => {
+      if (this.resultShown) return;
+      const nitroBtn = Phaser.Math.Distance.Between(p.x, p.y, 54, 322) < 42;
+      if (nitroBtn) this.pressNitro(); else this.pressMain();
+    });
+
+    this.bigText.setText(this.oppIndex === 0 ? 'GET READY' : 'Round ' + (this.oppIndex + 1) + ' - ' + this.opp.name);
+    this.updateWorld();
+  }
+
+  // ---- inputs ----
+  pressMain() {
+    if (this.state === 'done') return;
+    if (this.fouled) return;
+    if (this.state === 'tree' && this.t >= this.treeStart && this.t < this.greenAt) {   // jumped the light!
+      this.fouled = true;
+      Sound.foul();
+      this.bigText.setText('RED LIGHT!').setColor('#ff5252');
+      return;
+    }
+    if (this.state === 'racing' && !this.player.launched) {
+      this.reaction = this.t - this.greenAt;
+      this.player.launch(this.reaction);
+      this.bigText.setText(this.reaction < 0.25 ? 'GREAT LAUNCH!' : 'GO!').setColor('#69f0ae');
+      this.time.delayedCall(900, () => { if (!this.resultShown) this.bigText.setText(''); });
+      return;
+    }
+    if (this.state === 'racing' && this.player.launched) {
+      const rating = this.player.shift();
+      if (rating) { this.shiftCounts[rating] += 1; Sound.shift(rating); this.popup(rating); }
+    }
+  }
+
+  pressNitro() {
+    if (this.state === 'racing' && this.player.nitro()) { Sound.nitro(); this.popup('nitro'); }
+  }
+
+  // A little message above the player's car
+  popup(kind) {
+    const label = { perfect: 'PERFECT!', good: 'Good', early: 'Too early', late: 'Too late!', nitro: 'NITROUS!' }[kind];
+    const color = { perfect: '#69f0ae', good: '#ffffff', early: '#ffcc80', late: '#ff5252', nitro: '#7fe9ff' }[kind];
+    const x = START_X + this.player.d * PX_PER_M - 60;
+    const t = this.add.text(x, 220, label, { fontFamily: FONT, fontSize: '22px', fontStyle: 'bold', color, stroke: '#000', strokeThickness: 4 }).setOrigin(0.5).setDepth(65);
+    this.tweens.add({ targets: t, y: 190, alpha: 0, duration: 900, onComplete: () => t.destroy() });
+  }
+
+  // ---- drawing ----
+  drawCar(car, racer, delta) {
+    const frontX = START_X + racer.d * PX_PER_M;
+    car.body.x = frontX;
+    car.shadow.x = frontX - 48;
+    // the nose lifts a little when accelerating hard
+    const lift = Phaser.Math.Clamp(racer.accel * 0.12, 0, 2.2);
+    car.body.setAngle(-lift);
+    car.wheels.forEach((w, i) => {
+      w.x = frontX - 96 + (i === 0 ? 20 : 75);
+      w.y = car.baseY - 7 - (i === 0 ? 0 : lift * 0.6) + (i === 0 ? lift * 0.3 : 0);
+      w.rotation += Math.min(racer.v * PX_PER_M / 8 * delta, 0.9);
+    });
+    // nitrous flame out the back
+    car.flame.clear();
+    if (racer.nitroLeft > 0) {
+      const len = 26 + Math.random() * 18, x0 = frontX - 94, y0 = car.baseY - 10;
+      car.flame.fillStyle(0x4fc3f7, 0.9); car.flame.fillTriangle(x0, y0 - 5, x0, y0 + 5, x0 - len, y0);
+      car.flame.fillStyle(0xffffff, 0.9); car.flame.fillTriangle(x0, y0 - 2, x0, y0 + 2, x0 - len * 0.55, y0);
+    }
+  }
+
+  updateWorld(delta = 0) {
+    this.drawCar(this.rivalCar, this.rival, delta);
+    this.drawCar(this.playerCar, this.player, delta);
+    const cam = this.cameras.main;
+    const frontX = START_X + this.player.d * PX_PER_M;
+    cam.scrollX = Phaser.Math.Clamp(frontX - 440, 0, FINISH_X + 400 - W);
+    this.stands.tilePositionX = cam.scrollX * 0.35;
+    this.road.tilePositionX = cam.scrollX;
+  }
+
+  drawTree() {
+    const g = this.treeG; g.clear();
+    const x = W / 2, y = 8;
+    g.fillStyle(0x111118, 1); g.fillRoundedRect(x - 24, y, 48, 112, 8);
+    g.lineStyle(2, 0x888894, 1); g.strokeRoundedRect(x - 24, y, 48, 112, 8);
+    const lamp = (i, on, color) => {
+      g.fillStyle(on ? color : 0x2a2a33, 1); g.fillCircle(x, y + 16 + i * 20, 8);
+      g.lineStyle(1, 0x000000, 1); g.strokeCircle(x, y + 16 + i * 20, 8);
+    };
+    lamp(0, this.fouled, 0xff2020);
+    for (let i = 0; i < 3; i++) lamp(i + 1, this.litAmbers > i, 0xffc107);
+    lamp(4, this.greenLit, 0x00e676);
+  }
+
+  drawTach() {
+    const g = this.tachG; g.clear();
+    const x0 = 160, w = 320, y = 322, h = 16, max = 1.1;
+    const px = r => x0 + (r / max) * w;
+    g.fillStyle(0x000000, 0.6); g.fillRect(x0 - 3, y - 3, w + 6, h + 6);
+    g.fillStyle(0x3d4a63, 1); g.fillRect(x0, y, px(0.80) - x0, h);                     // low revs
+    g.fillStyle(0xe0b030, 1); g.fillRect(px(0.80), y, px(0.92) - px(0.80), h);         // ok
+    g.fillStyle(0x23c45e, 1); g.fillRect(px(0.92), y, px(1.0) - px(0.92), h);          // PERFECT zone
+    g.fillStyle(0xd32f2f, 1); g.fillRect(px(1.0), y, x0 + w - px(1.0), h);             // over the limiter
+    const r = Math.min(this.player.rpm, max);
+    g.fillStyle(0xffffff, 1); g.fillRect(px(r) - 2, y - 6, 4, h + 12);                 // the needle
+    g.lineStyle(2, 0xffffff, 1); g.strokeRect(x0, y, w, h);
+  }
+
+  drawProgress() {
+    const g = this.progG; g.clear();
+    const x0 = 120, w = 400, y = 126;
+    g.fillStyle(0x000000, 0.45); g.fillRect(x0, y, w, 6);
+    const dot = (racer, color, yy) => { g.fillStyle(color, 1); g.fillCircle(x0 + Math.min(racer.d / LEN, 1) * w, yy, 4); };
+    dot(this.rival, 0xffd54a, y + 3);
+    dot(this.player, 0xff5252, y + 3);
+  }
+
+  // ---- the game loop ----
+  update(time, deltaMs) {
+    const dt = Math.min(deltaMs / 1000, 0.05);
+    this.t += dt;
+
+    // keys
+    const K = Phaser.Input.Keyboard.JustDown;
+    if (!this.resultShown) {
+      if (K(this.keys.space) || K(this.keys.up)) this.pressMain();
+      if (K(this.keys.n) || K(this.keys.shift) || K(this.keys.down)) this.pressNitro();
+    } else if (this.t > this.resultAt + 0.5 && (K(this.keys.space) || K(this.keys.enter))) {
+      this.nextRace();
+    }
+
+    // the light tree
+    if (this.state === 'ready' && this.t >= 0.9) { this.state = 'tree'; this.bigText.setText(''); }
+    if (this.state === 'tree') {
+      const ambers = this.t >= this.treeStart ? Math.min(3, 1 + Math.floor((this.t - this.treeStart) / 0.5)) : 0;
+      if (ambers > this.litAmbers) { this.litAmbers = ambers; Sound.amber(); }
+      if (this.t >= this.greenAt && !this.greenLit) {
+        this.greenLit = true; this.litAmbers = 0;
+        this.state = 'racing';
+        if (!this.fouled) Sound.green();
+      }
+    }
+
+    // the opponent launches (an AI that jumped the light never happens: it always reacts after green)
+    if (this.state === 'racing' && !this.rival.launched && this.t >= this.aiLaunchAt) this.rival.launch(this.opp.react);
+    this.ai.update(this.rival);
+
+    this.player.update(dt);
+    this.rival.update(dt);
+
+    // timer text, speed, gear
+    const raceTime = this.player.launched ? (this.player.finished ? this.player.finishEt : this.player.et) : 0;
+    this.timeText.setText('TIME ' + fmt(raceTime));
+    this.speedText.setText(Math.round(this.player.v * 2.237) + ' mph');
+    this.gearText.setText('GEAR ' + (this.player.gear + 1));
+    this.nitroText.setText(this.player.nitroUsed ? (this.player.nitroLeft > 0 ? 'NITRO!' : 'nitro used') : 'NITRO READY');
+    this.nitroText.setColor(this.player.nitroUsed ? '#7a8a99' : '#7fe9ff');
+
+    this.updateWorld(dt);
+    this.drawTree(); this.drawTach(); this.drawProgress();
+    Sound.setEngine(!this.resultShown || this.player.v > 1, this.player.rpm, this.player.limiter);
+
+    // touch buttons
+    this.touchObjs.forEach(o => o.setVisible(usingTouch));
+
+    // end of the race
+    if (!this.resultShown) {
+      const over = this.fouled ? this.t > this.greenAt + 2.5
+        : (this.player.finished || (this.rival.finished && this.t - (this.aiLaunchAt + this.rival.finishEt) > 6) || this.t > this.greenAt + 25);
+      if (over) {
+        if (this.doneAt === null) this.doneAt = this.t;
+        if (this.t - this.doneAt > 1.0) this.showResult();
+      }
+    }
+  }
+
+  // ---- results ----
+  showResult() {
+    this.resultShown = true; this.resultAt = this.t; this.state = 'done';
+    const p = this.player, r = this.rival;
+    const playerAt = p.finished ? this.greenAt + this.reactionValue() + p.finishEt : Infinity;
+    const rivalAt = r.finished ? this.aiLaunchAt + r.finishEt : Infinity;
+    const won = !this.fouled && playerAt < rivalAt;
+    this.won = won;
+    if (won) Sound.win(); else Sound.lose();
+    let newBest = false;
+    if (p.finished && !this.fouled && (bestET === 0 || p.finishEt < bestET)) { bestET = p.finishEt; saveBest(); newBest = true; }
+
+    const title = this.fouled ? 'RED LIGHT!' : won ? 'YOU WIN!' : 'YOU LOSE';
+    const color = won ? '#69f0ae' : '#ff5252';
+    const lines = [];
+    if (this.fouled) lines.push('You went before the green light.');
+    else {
+      lines.push('Time: ' + (p.finished ? fmt(p.finishEt) + ' s' : '---') + (newBest ? '   NEW BEST!' : '') + '     ' + this.opp.name + ': ' + (r.finished ? fmt(r.finishEt) + ' s' : '---'));
+      lines.push('Reaction: ' + (this.reaction === null ? '---' : fmt(this.reaction, 3) + ' s') + '     Top speed: ' + Math.round(p.topSpeed * 2.237) + ' mph');
+      const c = this.shiftCounts;
+      lines.push('Shifts:  ' + c.perfect + ' perfect,  ' + c.good + ' good,  ' + c.early + ' early,  ' + c.late + ' late');
+    }
+
+    const objs = [];
+    const add = o => { o.setScrollFactor(0); objs.push(o); return o; };
+    add(this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.7).setDepth(90));
+    add(this.add.rectangle(W / 2, 178, 520, 250, 0x1d1d28).setStrokeStyle(4, 0xffd54a).setDepth(91));
+    add(this.add.text(W / 2, 90, title, { fontFamily: FONT, fontSize: '44px', fontStyle: 'bold', color, stroke: '#000', strokeThickness: 6 }).setOrigin(0.5).setDepth(92));
+    add(this.add.text(W / 2, 170, lines.join('\n'), { fontFamily: FONT, fontSize: '16px', color: '#ffffff', align: 'center', lineSpacing: 10 }).setOrigin(0.5).setDepth(92));
+    const last = this.oppIndex >= OPPONENTS.length - 1;
+    const label = won ? (last ? 'Race the champ again' : 'Next: ' + OPPONENTS[this.oppIndex + 1].name) : 'Race again';
+    const btn = add(this.add.rectangle(W / 2, 262, 300, 46, 0xffd54a).setStrokeStyle(3, 0x2a1a00).setDepth(92));
+    btn.setInteractive({ useHandCursor: true });
+    btn.on('pointerup', () => this.nextRace());
+    add(this.add.text(W / 2, 262, label, { fontFamily: FONT, fontSize: '20px', fontStyle: 'bold', color: '#2a1a00' }).setOrigin(0.5).setDepth(93));
+    add(this.add.text(W / 2, 296, usingTouch ? '' : 'or press Space', { fontFamily: FONT, fontSize: '13px', color: '#aab' }).setOrigin(0.5).setDepth(93));
+    if (won && last) add(this.add.text(W / 2, 128, 'You beat every driver - you are the champion!', { fontFamily: FONT, fontSize: '15px', fontStyle: 'italic', color: '#ffd54a' }).setOrigin(0.5).setDepth(92));
+  }
+
+  reactionValue() { return this.reaction === null ? 0 : this.reaction; }
+
+  nextRace() {
+    if (this.leaving) return;
+    this.leaving = true;
+    Sound.start(this);
+    this.scene.start('race', { opp: this.won ? Math.min(this.oppIndex + 1, OPPONENTS.length - 1) : this.oppIndex });
+  }
+}
+
+const config = {
+  type: Phaser.AUTO,
+  parent: 'game',
+  width: W,
+  height: H,
+  backgroundColor: '#0e0e14',
+  loader: { imageLoadType: 'HTMLImageElement' },   // lets images load even when the page is opened from a file
+  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
+  input: { activePointers: 3 },
+  scene: [MenuScene, RaceScene],
+};
+new Phaser.Game(config);
+</script>
+</body>
+</html>
