@@ -320,7 +320,9 @@ class RaceScene extends Phaser.Scene {
     this.litAmbers = 0; this.greenLit = false;
     this.fouled = false; this.reaction = null;
     this.shiftCounts = { perfect: 0, good: 0, early: 0, late: 0 };
-    this.resultShown = false; this.doneAt = null;
+    this.resultShown = false; this.doneAt = null; this.resultAt = 0;
+    this.leaving = false;   // Phaser reuses this same scene object for every race, so reset this each time
+    this.won = false;
 
     this.player = new Racer(1.0);
     this.rival = new Racer(this.opp.power);
