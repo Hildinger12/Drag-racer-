@@ -46,8 +46,11 @@ function powerCurve(r) {
 }
 
 class Racer {
-  constructor(power) {
-    this.power = power;          // 1.0 = the player's car; the AI cars are a bit weaker or stronger
+  // opts lets a car be different: launch (first-gear grunt), top (stretches every gear), shiftLock (seconds lost per shift),
+  // nitroBoost / nitroSeconds, and perfectWindow (how quick your reaction must be for a great launch)
+  constructor(power, opts = {}) {
+    this.opts = Object.assign({ launch: 1, top: 1, shiftLock: SHIFT_LOCK, nitroBoost: NITRO_BOOST, nitroSeconds: NITRO_SECONDS, perfectWindow: 0.25 }, opts);
+    this.power = power;          // 1.0 = a stock car; the AI cars are a bit weaker or stronger
     this.d = 0;                  // distance travelled (metres)
     this.v = 0;                  // speed (metres per second)
     this.gear = 0;               // 0 = first gear ... 4 = fifth gear
@@ -62,12 +65,12 @@ class Racer {
 
   get rpm() {                    // the rev needle, 0 to 1 (a bit more is "over the limiter")
     if (!this.launched) return IDLE;
-    return Math.max(IDLE, this.v / GEAR_TOP[this.gear]);
+    return Math.max(IDLE, this.v / (GEAR_TOP[this.gear] * this.opts.top));
   }
 
   launch(reaction) {             // reaction = seconds after the green light
     this.launched = true;
-    this.launchBonus = reaction < 0.25 ? 1.15 : 1;   // a quick reaction gives a better launch
+    this.launchBonus = reaction < this.opts.perfectWindow ? 1.15 : 1;   // a quick reaction gives a better launch
   }
 
   // Try to change up a gear. Returns how good the shift was, or null if you can't shift now.
@@ -76,14 +79,14 @@ class Racer {
     const r = this.rpm;
     const rating = r > 1.0 ? 'late' : r >= 0.92 ? 'perfect' : r >= 0.80 ? 'good' : 'early';
     this.gear += 1;
-    this.lock = SHIFT_LOCK;
+    this.lock = this.opts.shiftLock;
     if (rating === 'perfect') this.boost = 0.8;
     return rating;
   }
 
   nitro() {
     if (!this.launched || this.finished || this.nitroUsed) return false;
-    this.nitroUsed = true; this.nitroLeft = NITRO_SECONDS;
+    this.nitroUsed = true; this.nitroLeft = this.opts.nitroSeconds;
     return true;
   }
 
@@ -100,13 +103,13 @@ class Racer {
     if (this.lock > 0) {
       this.lock -= dt;
     } else {
-      let r = this.v / GEAR_TOP[this.gear];
+      let r = this.v / (GEAR_TOP[this.gear] * this.opts.top);
       if (this.gear === 0) r = Math.max(r, 0.62);     // the clutch slips a bit at the start
       this.limiter = r > 1.0;
       a = GEAR_ACCEL[this.gear] * powerCurve(r) * this.power;
-      if (this.gear === 0 && this.et < 1.2) a *= this.launchBonus;
+      if (this.gear === 0 && this.et < 1.2) a *= this.launchBonus * this.opts.launch;
       if (this.boost > 0) a *= 1.05;
-      if (this.nitroLeft > 0) a *= NITRO_BOOST;
+      if (this.nitroLeft > 0) a *= this.opts.nitroBoost;
     }
     this.boost = Math.max(0, this.boost - dt);
     this.nitroLeft = Math.max(0, this.nitroLeft - dt);
@@ -133,12 +136,95 @@ class AiDriver {
   }
 }
 
-// The opponents, easiest first. react = how fast they react to the green light (seconds).
-const OPPONENTS = [
-  { name: 'Rookie Rick',  car: 'sport-white',   power: 0.92, react: 0.32, shiftRpm: 0.88, mistake: 0.12 },
-  { name: 'Street Sam',   car: 'muscle-yellow', power: 0.96, react: 0.26, shiftRpm: 0.92, mistake: 0.09 },
-  { name: 'Champ Chloe',  car: 'sport-blue',    power: 0.99, react: 0.21, shiftRpm: 0.94, mistake: 0.06 },
+// ---------------------------------------------------------------
+// The cars you can buy, the upgrades, and the street races
+// ---------------------------------------------------------------
+// power/launch/top are what the Racer uses; the *Stars numbers (1 to 5) are just for the shop's bars.
+const CARS = [
+  { id: 'brawler',  name: 'Brawler',   skin: 'muscle-red',    price: 5000, power: 1.00, launch: 1.05, top: 0.97,
+    stars: { Power: 3, Launch: 5, 'Top speed': 2 }, blurb: 'Classic muscle. Hits the line hard, runs out of breath up top.' },
+  { id: 'goldrush', name: 'Gold Rush', skin: 'muscle-yellow', price: 5000, power: 1.00, launch: 1.00, top: 1.00,
+    stars: { Power: 3, Launch: 3, 'Top speed': 3 }, blurb: 'Classic muscle. A balanced all-rounder with no weak spots.' },
+  { id: 'bolt',     name: 'Bolt',      skin: 'sport-blue',    price: 5000, power: 1.03, launch: 0.90, top: 1.06,
+    stars: { Power: 4, Launch: 2, 'Top speed': 5 }, blurb: 'Modern sports car. Slow off the line, flies at the top end.' },
 ];
+const carById = id => CARS.find(c => c.id === id);
+
+// Each upgrade has 3 levels; costs[i] is the price of level i+1
+const UPGRADES = [
+  { key: 'engine', name: 'Engine',       desc: '+4% power per level',                costs: [1500, 2500, 4000] },
+  { key: 'tires',  name: 'Tires',        desc: 'Better launch, wider great-launch window', costs: [800, 1400, 2200] },
+  { key: 'nitro',  name: 'Nitrous',      desc: 'Stronger and longer boost',          costs: [1000, 1800, 3000] },
+  { key: 'gears',  name: 'Transmission', desc: 'Faster shifts, less time lost',      costs: [1200, 2000, 3200] },
+];
+
+const ENTRY_FEE = 500;
+// The street races, easiest first. power = how strong the opponent's car is, react = their reaction time (seconds).
+const RACES = [
+  { id: 'r1', title: 'Parking Lot Pick-up', name: 'Rookie Rick',  car: 'sport-white',  power: 0.86, react: 0.34, shiftRpm: 0.86, mistake: 0.14, entry: ENTRY_FEE, prize: 900 },
+  { id: 'r2', title: 'Gas Station Run',     name: 'Street Sam',   car: 'muscle-green', power: 0.90, react: 0.30, shiftRpm: 0.89, mistake: 0.12, entry: ENTRY_FEE, prize: 1000 },
+  { id: 'r3', title: 'Bridge Showdown',     name: 'Neon Nina',    car: 'sport-red',    power: 0.94, react: 0.27, shiftRpm: 0.91, mistake: 0.10, entry: ENTRY_FEE, prize: 1250 },
+  { id: 'r4', title: 'Harbor Sprint',       name: 'Tommy Torque', car: 'muscle-black', power: 0.98, react: 0.24, shiftRpm: 0.93, mistake: 0.08, entry: ENTRY_FEE, prize: 1500 },
+  { id: 'r5', title: 'Downtown Dash',       name: 'Drift Dana',   car: 'sport-green',  power: 1.02, react: 0.22, shiftRpm: 0.94, mistake: 0.07, entry: ENTRY_FEE, prize: 1900 },
+  { id: 'r6', title: 'Highway Hustle',      name: 'Big Mike',     car: 'muscle-blue',  power: 1.06, react: 0.20, shiftRpm: 0.95, mistake: 0.06, entry: ENTRY_FEE, prize: 2400 },
+  { id: 'r7', title: 'Midnight Mile',       name: 'Champ Chloe',  car: 'sport-black',  power: 1.10, react: 0.18, shiftRpm: 0.95, mistake: 0.05, entry: ENTRY_FEE, prize: 3000 },
+  { id: 'r8', title: 'King of the Strip',   name: 'The Phantom',  car: 'muscle-white', power: 1.18, react: 0.16, shiftRpm: 0.96, mistake: 0.04, entry: ENTRY_FEE, prize: 4000 },
+];
+// A free warm-up race: it pays a little, so you can always earn a bit of cash
+const PRACTICE = { id: 'practice', title: 'Practice Run', name: 'Old Banger', car: 'muscle-black', power: 0.80, react: 0.40, shiftRpm: 0.84, mistake: 0.16, entry: 0, prize: 200 };
+const raceById = id => id === 'practice' ? PRACTICE : RACES.find(r => r.id === id);
+const SKINS = ['red', 'yellow', 'green', 'black', 'blue', 'white'].flatMap(c => ['muscle-' + c, 'sport-' + c]);
+
+// ---------------------------------------------------------------
+// Saved game: cash, cars you own, upgrades and races you have won (kept in the browser)
+// ---------------------------------------------------------------
+const SAVE_KEY = 'dragRacerSave1';
+const Save = {
+  data: null,
+  fresh() { return { cash: 5000, owned: [], current: null, upgrades: {}, beaten: {} }; },
+  load() {
+    try { this.data = Object.assign(this.fresh(), JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); } catch (e) { this.data = this.fresh(); }
+    // Shortcut for showing off: ?cash=50000 in the address sets your cash
+    const c = parseInt(new URLSearchParams(location.search).get('cash'), 10);
+    if (c >= 0) { this.data.cash = c; this.store(); }
+  },
+  store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.data)); } catch (e) { /* storage blocked */ } },
+  reset() { this.data = this.fresh(); this.store(); },
+  get cash() { return this.data.cash; },
+  addCash(n) { this.data.cash += n; this.store(); },
+  spend(n) { if (this.data.cash < n) return false; this.data.cash -= n; this.store(); return true; },
+  owns(id) { return this.data.owned.includes(id); },
+  buyCar(car) {
+    if (this.owns(car.id) || !this.spend(car.price)) return false;
+    this.data.owned.push(car.id); this.data.current = car.id; this.store(); return true;
+  },
+  drive(id) { if (this.owns(id)) { this.data.current = id; this.store(); } },
+  car() { return this.data.current ? carById(this.data.current) : null; },
+  level(carId, key) { return (this.data.upgrades[carId] && this.data.upgrades[carId][key]) || 0; },
+  buyUpgrade(carId, up) {
+    const lv = this.level(carId, up.key);
+    if (lv >= up.costs.length || !this.spend(up.costs[lv])) return false;
+    (this.data.upgrades[carId] = this.data.upgrades[carId] || {})[up.key] = lv + 1; this.store(); return true;
+  },
+  beaten(id) { return !!this.data.beaten[id]; },
+  markBeaten(id) { this.data.beaten[id] = true; this.store(); },
+  unlocked(index) { return index === 0 || this.beaten(RACES[index - 1].id); },
+
+  // The Racer for the player's current car, with its upgrades applied
+  makeRacer() {
+    const car = this.car(), lv = key => this.level(car.id, key);
+    return new Racer(car.power * (1 + 0.04 * lv('engine')), {
+      launch: car.launch * (1 + 0.05 * lv('tires')),
+      perfectWindow: 0.25 + 0.03 * lv('tires'),
+      top: car.top,
+      nitroBoost: NITRO_BOOST + 0.05 * lv('nitro'),
+      nitroSeconds: NITRO_SECONDS + 0.3 * lv('nitro'),
+      shiftLock: SHIFT_LOCK - 0.025 * lv('gears'),
+    });
+  },
+};
+Save.load();
+const money = n => '$' + Math.round(n).toLocaleString('en-US');
 
 // ---------------------------------------------------------------
 // Best time: saved in the browser so it survives refreshes
@@ -217,59 +303,199 @@ const FONT = 'system-ui, "Segoe UI", sans-serif';
 const fmt = (n, d = 2) => n.toFixed(d);
 
 // ---------------------------------------------------------------
-// Start screen
+// Little building blocks for the menus
+// ---------------------------------------------------------------
+function uiButton(scene, x, y, w, h, label, onClick, o = {}) {
+  const fill = o.fill !== undefined ? o.fill : 0x2a2a3a;
+  const box = scene.add.rectangle(x, y, w, h, fill).setStrokeStyle(2, o.stroke !== undefined ? o.stroke : 0xffd54a);
+  const text = scene.add.text(x, y, label, { fontFamily: FONT, fontSize: (o.size || 18) + 'px', fontStyle: 'bold', color: o.color || '#ffffff', align: 'center' }).setOrigin(0.5);
+  const api = {
+    box, text, enabled: true,
+    setEnabled(v) {
+      this.enabled = v; box.setAlpha(v ? 1 : 0.45); text.setAlpha(v ? 1 : 0.55);
+      if (v) box.setInteractive({ useHandCursor: true }); else box.disableInteractive();
+    },
+    setLabel(l) { text.setText(l); },
+  };
+  box.on('pointerup', () => { if (api.enabled) onClick(); });
+  box.on('pointerover', () => { if (api.enabled) box.setFillStyle(o.hover !== undefined ? o.hover : 0x3e3e58); });
+  box.on('pointerout', () => box.setFillStyle(fill));
+  api.setEnabled(o.enabled !== false);
+  return api;
+}
+
+function menuBackdrop(scene) {
+  [0x0b0f2a, 0x1b1f4a, 0x3a2a63, 0x7a3a6a, 0xc0546a].forEach((c, i) => scene.add.rectangle(W / 2, i * 50 + 25, W, 50, c));
+  scene.add.rectangle(W / 2, 310, W, 100, 0x2e2e38);
+  scene.add.rectangle(W / 2, 260, W, 4, 0xffcf40);
+}
+
+function darkPanel(scene, x, y, w, h) {
+  return scene.add.rectangle(x, y, w, h, 0x12121c, 0.88).setStrokeStyle(2, 0xffd54a);
+}
+
+function t(scene, x, y, str, size, color, o = {}) {
+  return scene.add.text(x, y, str, { fontFamily: FONT, fontSize: size + 'px', fontStyle: o.bold ? 'bold' : 'normal', color: color || '#ffffff', align: o.align || 'left', wordWrap: o.wrap ? { width: o.wrap } : undefined, stroke: o.stroke ? '#000' : undefined, strokeThickness: o.stroke ? 3 : 0 }).setOrigin(o.ox !== undefined ? o.ox : 0.5, o.oy !== undefined ? o.oy : 0.5);
+}
+
+// A car picture with its wheels, centred at (x, y)
+function carPicture(scene, skin, x, y, scale) {
+  const objs = [];
+  if (scene.textures.exists(skin)) objs.push(scene.add.image(x, y, skin).setScale(scale));
+  if (scene.textures.exists('wheel')) for (const wx of [20, 75]) objs.push(scene.add.image(x + (wx - 48) * scale, y + 9 * scale, 'wheel').setScale(scale));
+  return objs;
+}
+
+function backButton(scene, label = '< Menu', to = 'menu') {
+  return uiButton(scene, 52, 22, 88, 30, label, () => scene.scene.start(to), { size: 14 });
+}
+
+// ---------------------------------------------------------------
+// Main menu
 // ---------------------------------------------------------------
 class MenuScene extends Phaser.Scene {
   constructor() { super('menu'); }
 
   preload() {
-    for (const name of ['muscle-red', 'muscle-yellow', 'sport-blue', 'sport-white']) {
-      this.load.image(name, 'assets/cars/' + name + '.png');
-    }
+    for (const name of SKINS) this.load.image(name, 'assets/cars/' + name + '.png');
     this.load.image('wheel', 'assets/cars/wheel.png');
   }
 
   create() {
-    for (const k of ['muscle-red', 'muscle-yellow', 'sport-blue', 'sport-white', 'wheel']) {
-      if (this.textures.exists(k)) this.textures.get(k).setFilter(Phaser.Textures.FilterMode.NEAREST);
-    }
-    // sky bands
-    const bands = [0x0b0f2a, 0x1b1f4a, 0x3a2a63, 0x7a3a6a, 0xc0546a];
-    bands.forEach((c, i) => this.add.rectangle(W / 2, i * 50 + 25, W, 50, c));
-    this.add.rectangle(W / 2, 290, W, 140, 0x2e2e38);
-    this.add.rectangle(W / 2, 222, W, 4, 0xffcf40);
-    for (let x = 0; x < W; x += 64) this.add.rectangle(x + 16, 330, 32, 4, 0xffffff, 0.8);
+    for (const k of [...SKINS, 'wheel']) if (this.textures.exists(k)) this.textures.get(k).setFilter(Phaser.Textures.FilterMode.NEAREST);
+    menuBackdrop(this);
+    this.add.text(W / 2, 46, 'DRAG RACER', { fontFamily: FONT, fontSize: '54px', fontStyle: 'bold', color: '#ffd54a', stroke: '#2a0e00', strokeThickness: 8 }).setOrigin(0.5);
 
-    this.add.text(W / 2, 62, 'DRAG RACER', { fontFamily: FONT, fontSize: '58px', fontStyle: 'bold', color: '#ffd54a', stroke: '#2a0e00', strokeThickness: 8 }).setOrigin(0.5);
-    this.add.text(W / 2, 112, 'a quarter mile. one shot at glory.', { fontFamily: FONT, fontSize: '17px', fontStyle: 'italic', color: '#ffe9c0' }).setOrigin(0.5);
+    const car = Save.car();
+    t(this, W / 2, 96, 'Cash: ' + money(Save.cash), 22, '#69f0ae', { bold: true, stroke: true });
+    t(this, W / 2, 122, car ? 'Your car: ' + car.name : 'You have no car yet - visit the Car Shop!', 15, car ? '#ffffff' : '#ffcc80', { stroke: true });
 
-    // two cars side by side, with wheels
-    const cars = [['muscle-red', 90, 280], ['sport-blue', 340, 310]];
-    for (const [key, x, y] of cars) {
-      this.add.image(x + 96 * 1.5, y, key).setOrigin(1, 1).setScale(1.5);
-      for (const wx of [20, 75]) this.add.image(x + (wx - 96) * 1.5 + 96 * 1.5, y - 7 * 1.5, 'wheel').setScale(1.5);
-    }
+    const has = !!car;
+    const b1 = uiButton(this, 170, 170, 250, 44, 'STREET RACES', () => this.scene.start('select'), { enabled: has });
+    const b2 = uiButton(this, 470, 170, 250, 44, 'PRACTICE (free)', () => this.scene.start('race', { raceId: 'practice' }), { enabled: has });
+    uiButton(this, 170, 222, 250, 44, 'CAR SHOP', () => this.scene.start('shop'), { fill: has ? 0x2a2a3a : 0x6b4a00 });
+    uiButton(this, 470, 222, 250, 44, 'UPGRADES', () => this.scene.start('upgrades'), { enabled: has });
 
-    this.add.text(W / 2, 168, bestET > 0 ? 'Best time: ' + fmt(bestET) + ' s' : 'No time set yet', { fontFamily: FONT, fontSize: '18px', color: '#ffffff', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5);
+    if (car) carPicture(this, car.skin, W / 2, 308, 1.7);
+    else t(this, W / 2, 300, 'Buy a car, then race to earn cash.\nPractice pays ' + money(PRACTICE.prize) + ' a win; street races cost ' + money(ENTRY_FEE) + ' to enter.', 14, '#ffffff', { align: 'center', stroke: true });
 
-    const start = this.add.text(W / 2, 214, usingTouch ? 'Tap to race' : 'Press Space or tap to race', { fontFamily: FONT, fontSize: '26px', fontStyle: 'bold', color: '#ffffff', stroke: '#000', strokeThickness: 5 }).setOrigin(0.5);
-    this.tweens.add({ targets: start, alpha: 0.35, duration: 700, yoyo: true, repeat: -1 });
-    this.add.text(W / 2, 342, 'Space / tap: launch and shift     N: nitrous     M: sound on/off', { fontFamily: FONT, fontSize: '13px', color: '#ddd', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5);
+    t(this, W / 2, 346, 'Space / tap: launch and shift     N: nitrous     M: sound on/off', 12, '#dddddd', { stroke: true });
 
-    this.keys = this.input.keyboard.addKeys('SPACE,ENTER,UP');
-    this.input.on('pointerdown', () => this.go());
-    this.started = false;
+    // Reset: press twice to start over
+    const reset = t(this, W - 8, 346, 'reset game', 11, '#9a9ab0', { ox: 1 }).setInteractive({ useHandCursor: true });
+    let armed = false;
+    reset.on('pointerup', () => {
+      if (!armed) { armed = true; reset.setText('really reset? tap again').setColor('#ff8a80'); return; }
+      Save.reset(); this.scene.restart();
+    });
+
+    this.input.keyboard.on('keydown-SPACE', () => this.unlockSound());
+    this.input.on('pointerdown', () => this.unlockSound());
   }
 
-  go() {
-    if (this.started) return;
-    this.started = true;
-    Sound.start(this);          // this tap or key press is what lets the browser play sound
-    this.scene.start('race', { opp: 0 });
-  }
+  unlockSound() { Sound.start(this); }   // a tap or key press is what lets the browser play sound
+}
 
-  update() {
-    if (Phaser.Input.Keyboard.JustDown(this.keys.SPACE) || Phaser.Input.Keyboard.JustDown(this.keys.ENTER)) this.go();
+// ---------------------------------------------------------------
+// Car shop: three starter cars
+// ---------------------------------------------------------------
+class ShopScene extends Phaser.Scene {
+  constructor() { super('shop'); }
+
+  create() {
+    menuBackdrop(this);
+    backButton(this);
+    t(this, W / 2, 24, 'CAR SHOP', 28, '#ffd54a', { bold: true, stroke: true });
+    t(this, W - 12, 24, money(Save.cash), 20, '#69f0ae', { bold: true, stroke: true, ox: 1 });
+
+    CARS.forEach((car, i) => {
+      const x = 110 + i * 210, top = 46;
+      darkPanel(this, x, top + 150, 196, 300);
+      t(this, x, top + 22, car.name, 21, '#ffffff', { bold: true });
+      carPicture(this, car.skin, x, top + 70, 1.6);
+      Object.entries(car.stars).forEach(([label, n], r) => {
+        const y = top + 120 + r * 20;
+        t(this, x - 88, y, label, 12, '#c8c8d8', { ox: 0 });
+        for (let s = 0; s < 5; s++) this.add.rectangle(x + 10 + s * 15, y, 12, 10, s < n ? 0xffd54a : 0x3a3a4a);
+      });
+      t(this, x, top + 196, car.blurb, 12, '#c8c8d8', { align: 'center', wrap: 172 });
+      const owned = Save.owns(car.id), driving = Save.data.current === car.id;
+      if (!owned) {
+        const afford = Save.cash >= car.price;
+        uiButton(this, x, top + 262, 160, 38, afford ? 'BUY  ' + money(car.price) : money(car.price) + ' - need cash', () => {
+          if (Save.buyCar(car)) this.scene.restart();
+        }, { enabled: afford, fill: afford ? 0x1b6b3a : 0x2a2a3a, stroke: afford ? 0x69f0ae : 0x777788, size: 15 });
+      } else if (driving) {
+        uiButton(this, x, top + 262, 160, 38, 'DRIVING', () => {}, { enabled: false, size: 16 });
+      } else {
+        uiButton(this, x, top + 262, 160, 38, 'DRIVE THIS', () => { Save.drive(car.id); this.scene.restart(); }, { size: 16 });
+      }
+    });
+    t(this, W / 2, 352, 'Cars are kept for good. Upgrades belong to the car you put them on.', 12, '#dddddd', { stroke: true });
+  }
+}
+
+// ---------------------------------------------------------------
+// Upgrade shop
+// ---------------------------------------------------------------
+class UpgradeScene extends Phaser.Scene {
+  constructor() { super('upgrades'); }
+
+  create() {
+    menuBackdrop(this);
+    backButton(this);
+    const car = Save.car();
+    t(this, W / 2, 24, 'UPGRADES', 28, '#ffd54a', { bold: true, stroke: true });
+    t(this, W - 12, 24, money(Save.cash), 20, '#69f0ae', { bold: true, stroke: true, ox: 1 });
+    if (!car) { t(this, W / 2, 180, 'Buy a car first.', 22, '#ffffff', { stroke: true }); return; }
+
+    darkPanel(this, W / 2, 200, 610, 280);
+    carPicture(this, car.skin, 566, 62, 0.9);
+    t(this, 326, 62, car.name, 18, '#ffffff', { bold: true, stroke: true });
+    UPGRADES.forEach((up, i) => {
+      const y = 112 + i * 58, lv = Save.level(car.id, up.key);
+      t(this, 40, y - 10, up.name, 17, '#ffffff', { bold: true, ox: 0 });
+      t(this, 40, y + 10, up.desc, 12, '#c8c8d8', { ox: 0 });
+      for (let s = 0; s < up.costs.length; s++) this.add.rectangle(330 + s * 24, y, 18, 18, s < lv ? 0xffd54a : 0x3a3a4a).setStrokeStyle(1, 0x777788);
+      const maxed = lv >= up.costs.length;
+      const cost = maxed ? 0 : up.costs[lv];
+      const afford = !maxed && Save.cash >= cost;
+      uiButton(this, 520, y, 170, 36, maxed ? 'MAXED' : 'BUY  ' + money(cost), () => {
+        if (Save.buyUpgrade(car.id, up)) this.scene.restart();
+      }, { enabled: afford, fill: afford ? 0x1b6b3a : 0x2a2a3a, stroke: afford ? 0x69f0ae : 0x777788, size: 15 });
+    });
+    t(this, W / 2, 346, 'Upgrades make you faster, but you still have to shift well!', 12, '#dddddd', { stroke: true });
+  }
+}
+
+// ---------------------------------------------------------------
+// Street race list
+// ---------------------------------------------------------------
+class SelectScene extends Phaser.Scene {
+  constructor() { super('select'); }
+
+  create() {
+    menuBackdrop(this);
+    backButton(this);
+    t(this, W / 2, 20, 'STREET RACES', 26, '#ffd54a', { bold: true, stroke: true });
+    t(this, W - 12, 14, money(Save.cash), 18, '#69f0ae', { bold: true, stroke: true, ox: 1 });
+    t(this, W - 12, 32, 'Entry fee ' + money(ENTRY_FEE), 12, '#ffffff', { stroke: true, ox: 1 });
+    darkPanel(this, W / 2, 190, 624, 300);
+
+    RACES.forEach((race, i) => {
+      const y = 62 + i * 33;
+      const open = Save.unlocked(i);
+      const col = open ? '#ffffff' : '#6a6a7c';
+      t(this, 26, y, (i + 1) + '.  ' + race.title, 14, col, { bold: true, ox: 0 });
+      t(this, 232, y, open ? 'vs ' + race.name : '???', 12, open ? '#c8c8d8' : '#6a6a7c', { ox: 0 });
+      for (let s = 0; s < 8; s++) this.add.rectangle(372 + s * 9, y, 6, 12, s <= i ? (open ? 0xff7043 : 0x4a4a5a) : 0x2a2a38);
+      t(this, 470, y, open ? 'Win ' + money(race.prize) : '', 13, '#69f0ae', { ox: 0 });
+      if (Save.beaten(race.id)) t(this, 452, y, '✓', 15, '#69f0ae', { bold: true });
+      if (!open) { t(this, 560, y, 'LOCKED', 12, '#6a6a7c'); return; }
+      const afford = Save.cash >= race.entry;
+      uiButton(this, 566, y, 82, 26, afford ? 'RACE' : 'NO CASH', () => this.scene.start('race', { raceId: race.id }), { size: 13, enabled: afford });
+    });
+    t(this, W / 2, 344, 'Beat a race to unlock the next one. Win and you get the prize; lose and the entry fee is gone.', 12, '#dddddd', { stroke: true });
   }
 }
 
@@ -279,7 +505,7 @@ class MenuScene extends Phaser.Scene {
 class RaceScene extends Phaser.Scene {
   constructor() { super('race'); }
 
-  init(data) { this.oppIndex = Math.min((data && data.opp) || 0, OPPONENTS.length - 1); }
+  init(data) { this.raceId = (data && data.raceId) || 'practice'; }
 
   // Pictures drawn in code (no image files needed): grandstand crowd, asphalt, finish checkers
   makeTextures() {
@@ -312,7 +538,9 @@ class RaceScene extends Phaser.Scene {
 
   create() {
     this.makeTextures();
-    this.opp = OPPONENTS[this.oppIndex];
+    this.opp = raceById(this.raceId);
+    this.leaving = false;                                   // Phaser reuses this same scene object for every race, so reset these each time
+    if (!Save.car() || !Save.spend(this.opp.entry)) { this.scene.start('menu'); return; }   // no car, or can't pay the entry fee
     this.t = 0;                      // our own clock, in seconds
     this.state = 'ready';            // ready -> tree -> racing -> done
     this.treeStart = 1.4 + Math.random() * 0.9;   // when the first amber comes on (after the "ready" pause)
@@ -321,10 +549,10 @@ class RaceScene extends Phaser.Scene {
     this.fouled = false; this.reaction = null;
     this.shiftCounts = { perfect: 0, good: 0, early: 0, late: 0 };
     this.resultShown = false; this.doneAt = null; this.resultAt = 0;
-    this.leaving = false;   // Phaser reuses this same scene object for every race, so reset this each time
     this.won = false;
 
-    this.player = new Racer(1.0);
+    this.myCar = Save.car();
+    this.player = Save.makeRacer();
     this.rival = new Racer(this.opp.power);
     this.ai = new AiDriver(this.opp);
     this.aiLaunchAt = this.greenAt + this.opp.react + Math.random() * 0.1;
@@ -358,7 +586,7 @@ class RaceScene extends Phaser.Scene {
       return { shadow, body, wheels, flame, baseY, depth };
     };
     this.rivalCar = this.makeCar(this.opp.car, 236, 20);
-    this.playerCar = this.makeCar('muscle-red', 286, 30);
+    this.playerCar = this.makeCar(this.myCar.skin, 286, 30);
     this.popups = [];
 
     // --- HUD (fixed on screen) ---
@@ -390,7 +618,7 @@ class RaceScene extends Phaser.Scene {
       if (nitroBtn) this.pressNitro(); else this.pressMain();
     });
 
-    this.bigText.setText(this.oppIndex === 0 ? 'GET READY' : 'Round ' + (this.oppIndex + 1) + ' - ' + this.opp.name);
+    this.bigText.setText(this.opp.title);
     this.updateWorld();
   }
 
@@ -510,7 +738,7 @@ class RaceScene extends Phaser.Scene {
       if (K(this.keys.space) || K(this.keys.up)) this.pressMain();
       if (K(this.keys.n) || K(this.keys.shift) || K(this.keys.down)) this.pressNitro();
     } else if (this.t > this.resultAt + 0.5 && (K(this.keys.space) || K(this.keys.enter))) {
-      this.nextRace();
+      this.goNext();
     }
 
     // the light tree
@@ -561,12 +789,12 @@ class RaceScene extends Phaser.Scene {
   // ---- results ----
   showResult() {
     this.resultShown = true; this.resultAt = this.t; this.state = 'done';
-    const p = this.player, r = this.rival;
+    const p = this.player, r = this.rival, race = this.opp;
     const playerAt = p.finished ? this.greenAt + this.reactionValue() + p.finishEt : Infinity;
     const rivalAt = r.finished ? this.aiLaunchAt + r.finishEt : Infinity;
     const won = !this.fouled && playerAt < rivalAt;
     this.won = won;
-    if (won) Sound.win(); else Sound.lose();
+    if (won) { Save.addCash(race.prize); if (race.id !== 'practice') Save.markBeaten(race.id); Sound.win(); } else Sound.lose();
     let newBest = false;
     if (p.finished && !this.fouled && (bestET === 0 || p.finishEt < bestET)) { bestET = p.finishEt; saveBest(); newBest = true; }
 
@@ -575,36 +803,45 @@ class RaceScene extends Phaser.Scene {
     const lines = [];
     if (this.fouled) lines.push('You went before the green light.');
     else {
-      lines.push('Time: ' + (p.finished ? fmt(p.finishEt) + ' s' : '---') + (newBest ? '   NEW BEST!' : '') + '     ' + this.opp.name + ': ' + (r.finished ? fmt(r.finishEt) + ' s' : '---'));
+      lines.push('Time: ' + (p.finished ? fmt(p.finishEt) + ' s' : '---') + (newBest ? '   NEW BEST!' : '') + '     ' + race.name + ': ' + (r.finished ? fmt(r.finishEt) + ' s' : '---'));
       lines.push('Reaction: ' + (this.reaction === null ? '---' : fmt(this.reaction, 3) + ' s') + '     Top speed: ' + Math.round(p.topSpeed * 2.237) + ' mph');
       const c = this.shiftCounts;
       lines.push('Shifts:  ' + c.perfect + ' perfect,  ' + c.good + ' good,  ' + c.early + ' early,  ' + c.late + ' late');
     }
+    lines.push(won ? 'Prize: +' + money(race.prize) + '     Cash: ' + money(Save.cash)
+                   : (race.entry > 0 ? 'You lost the ' + money(race.entry) + ' entry fee.     ' : '') + 'Cash: ' + money(Save.cash));
+
+    // what the main button does
+    const idx = RACES.findIndex(x => x.id === race.id);
+    let next = race;                                                    // default: race the same opponent again
+    if (won && idx >= 0 && idx < RACES.length - 1) next = RACES[idx + 1];
+    const canPay = Save.cash >= next.entry;
+    this.nextRaceId = canPay ? next.id : null;
+    const label = !canPay ? 'Back to menu' : (next.id === race.id ? 'Race again' + (next.entry ? '  (' + money(next.entry) + ')' : '') : 'Next: ' + next.title + '  (' + money(next.entry) + ')');
 
     const objs = [];
     const add = o => { o.setScrollFactor(0); objs.push(o); return o; };
     add(this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.7).setDepth(90));
-    add(this.add.rectangle(W / 2, 178, 520, 250, 0x1d1d28).setStrokeStyle(4, 0xffd54a).setDepth(91));
-    add(this.add.text(W / 2, 90, title, { fontFamily: FONT, fontSize: '44px', fontStyle: 'bold', color, stroke: '#000', strokeThickness: 6 }).setOrigin(0.5).setDepth(92));
-    add(this.add.text(W / 2, 170, lines.join('\n'), { fontFamily: FONT, fontSize: '16px', color: '#ffffff', align: 'center', lineSpacing: 10 }).setOrigin(0.5).setDepth(92));
-    const last = this.oppIndex >= OPPONENTS.length - 1;
-    const label = won ? (last ? 'Race the champ again' : 'Next: ' + OPPONENTS[this.oppIndex + 1].name) : 'Race again';
-    const btn = add(this.add.rectangle(W / 2, 262, 300, 46, 0xffd54a).setStrokeStyle(3, 0x2a1a00).setDepth(92));
-    btn.setInteractive({ useHandCursor: true });
-    btn.on('pointerup', () => this.nextRace());
-    add(this.add.text(W / 2, 262, label, { fontFamily: FONT, fontSize: '20px', fontStyle: 'bold', color: '#2a1a00' }).setOrigin(0.5).setDepth(93));
-    add(this.add.text(W / 2, 296, usingTouch ? '' : 'or press Space', { fontFamily: FONT, fontSize: '13px', color: '#aab' }).setOrigin(0.5).setDepth(93));
-    if (won && last) add(this.add.text(W / 2, 128, 'You beat every driver - you are the champion!', { fontFamily: FONT, fontSize: '15px', fontStyle: 'italic', color: '#ffd54a' }).setOrigin(0.5).setDepth(92));
+    add(this.add.rectangle(W / 2, 178, 540, 270, 0x1d1d28).setStrokeStyle(4, 0xffd54a).setDepth(91));
+    add(this.add.text(W / 2, 82, title, { fontFamily: FONT, fontSize: '44px', fontStyle: 'bold', color, stroke: '#000', strokeThickness: 6 }).setOrigin(0.5).setDepth(92));
+    add(this.add.text(W / 2, 160, lines.join('\n'), { fontFamily: FONT, fontSize: '15px', color: '#ffffff', align: 'center', lineSpacing: 9 }).setOrigin(0.5).setDepth(92));
+    const main = uiButton(this, W / 2, 244, 380, 42, label, () => this.goNext(), { fill: 0xffd54a, stroke: 0x2a1a00, color: '#2a1a00', hover: 0xffe082, size: 17 });
+    const menu = uiButton(this, W / 2, 292, 200, 30, 'Menu', () => this.goMenu(), { size: 14 });
+    [main.box, menu.box].forEach(o => { o.setScrollFactor(0).setDepth(93); objs.push(o); });
+    [main.text, menu.text].forEach(o => { o.setScrollFactor(0).setDepth(94); objs.push(o); });
+    if (!usingTouch) add(this.add.text(W / 2, 316, 'or press Space', { fontFamily: FONT, fontSize: '12px', color: '#aab' }).setOrigin(0.5).setDepth(93));
   }
 
   reactionValue() { return this.reaction === null ? 0 : this.reaction; }
 
-  nextRace() {
+  goNext() {
     if (this.leaving) return;
     this.leaving = true;
     Sound.start(this);
-    this.scene.start('race', { opp: this.won ? Math.min(this.oppIndex + 1, OPPONENTS.length - 1) : this.oppIndex });
+    if (this.nextRaceId) this.scene.start('race', { raceId: this.nextRaceId }); else this.scene.start('menu');
   }
+
+  goMenu() { if (this.leaving) return; this.leaving = true; this.scene.start('menu'); }
 }
 
 const config = {
@@ -616,7 +853,7 @@ const config = {
   loader: { imageLoadType: 'HTMLImageElement' },   // lets images load even when the page is opened from a file
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   input: { activePointers: 3 },
-  scene: [MenuScene, RaceScene],
+  scene: [MenuScene, ShopScene, UpgradeScene, SelectScene, RaceScene],
 };
 new Phaser.Game(config);
 </script>

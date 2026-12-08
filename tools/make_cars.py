@@ -3,7 +3,7 @@
 Makes inside assets/cars/:
   <name>.png   96 x 32 car body facing right (the wheels are a separate picture so they can spin)
   wheel.png    16 x 16 wheel with spokes
-Cars: muscle-red, muscle-yellow (classic muscle cars) and sport-blue, sport-white (modern sports cars).
+Cars: a classic muscle car and a modern sports car, each in six colours (red, yellow, green, black, blue, white).
 Run it with:  python3 tools/make_cars.py   (needs the Pillow library)
 """
 import os
@@ -63,12 +63,14 @@ def sport(color):
     arches(d)
     return img
 
-CARS = {
-    'muscle-red': muscle((205, 40, 45, 255)),
-    'muscle-yellow': muscle((238, 190, 40, 255)),
-    'sport-blue': sport((45, 100, 215, 255)),
-    'sport-white': sport((235, 238, 245, 255)),
+COLORS = {
+    'red': (205, 40, 45, 255), 'yellow': (238, 190, 40, 255), 'green': (40, 150, 70, 255),
+    'black': (45, 45, 55, 255), 'blue': (45, 100, 215, 255), 'white': (235, 238, 245, 255),
 }
+CARS = {}
+for cname, col in COLORS.items():
+    CARS['muscle-' + cname] = muscle(col)
+    CARS['sport-' + cname] = sport(col)
 for name, img in CARS.items():
     img.save(f'{OUT}/{name}.png')
 
