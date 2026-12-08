@@ -13,6 +13,10 @@ A pixel-art drag racing game made with [Phaser](https://phaser.io). Start with $
 - **Leagues**: Street (8 races, $500 entry), Pro League (6 races, $2,000 entry) and Legends (6 races, $6,000 entry). Beat the last racer of a league to open the next one. Each race gets harder than the one before.
 - **Practice**: a free race against the Old Banger that pays a little, handy when you are broke.
 - **Upgrades**: engine, tires, nitro and gears, 3 levels each. Faster cars cost more to upgrade.
+- **Paint**: repaint the car you are driving in any of 8 colours, free.
+- **Double or nothing**: after a win you can bet your prize on beating the same driver again. Win and you get double back; lose and the stake is gone.
+- **2 players**: two people on one keyboard in identical stock cars. Player 1: **A** go/shift, **S** nitro. Player 2: **K** go/shift, **L** nitro.
+- Menu music plays in the menus and stops for races. **M** turns all sound off.
 - Your progress saves in the browser. For showing off, add `?cash=200000` and/or `?unlock=1` to the address to get money and open every league.
 
 ## Run it

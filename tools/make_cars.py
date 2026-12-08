@@ -3,7 +3,7 @@
 Makes inside assets/cars/:
   <name>.png   96 x 32 car body facing right (the wheels are a separate picture so they can spin)
   wheel.png    16 x 16 wheel with spokes
-Cars: a classic muscle car and a modern sports car (six colours each), plus a fast coupe and a low supercar for the Pro and Legends leagues.
+Cars: a classic muscle car and a modern sports car plus a fast coupe and a low supercar for the Pro and Legends leagues. Every body comes in 8 paint colours.
 Run it with:  python3 tools/make_cars.py   (needs the Pillow library)
 """
 import os
@@ -109,17 +109,14 @@ def supercar(color):
     return img
 
 COLORS = {
-    'red': (205, 40, 45, 255), 'yellow': (238, 190, 40, 255), 'green': (40, 150, 70, 255),
-    'black': (45, 45, 55, 255), 'blue': (45, 100, 215, 255), 'white': (235, 238, 245, 255),
+    'red': (205, 40, 45, 255), 'orange': ORANGE, 'yellow': (238, 190, 40, 255), 'green': (40, 150, 70, 255),
+    'blue': (45, 100, 215, 255), 'purple': PURPLE, 'black': (45, 45, 55, 255), 'white': (235, 238, 245, 255),
 }
+BODIES = {'muscle': muscle, 'sport': sport, 'coupe': coupe, 'super': supercar}
 CARS = {}
-for cname, col in COLORS.items():
-    CARS['muscle-' + cname] = muscle(col)
-    CARS['sport-' + cname] = sport(col)
-CARS['coupe-orange'] = coupe(ORANGE); CARS['coupe-purple'] = coupe(PURPLE)
-CARS['coupe-green'] = coupe(COLORS['green']); CARS['coupe-blue'] = coupe(COLORS['blue'])
-for cname in ('red', 'white', 'black', 'yellow', 'blue'):
-    CARS['super-' + cname] = supercar(COLORS[cname])
+for bname, fn in BODIES.items():
+    for cname, col in COLORS.items():
+        CARS[bname + '-' + cname] = fn(col)       # every body in every paint colour (the garage lets you repaint)
 for name, img in CARS.items():
     img.save(f'{OUT}/{name}.png')
 

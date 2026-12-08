@@ -14,7 +14,7 @@
 </head>
 <body>
 <div id="game"></div>
-<p>Hold your nerve at the lights: press <b>Space</b> (or tap) the moment the green light comes on. Then press it again to shift gears when the needle is in the green zone. <b>N</b> (or Shift) fires your one nitrous boost. <b>M</b> turns the sound off.</p>
+<p>Hold your nerve at the lights: press <b>Space</b> (or tap) the moment the green light comes on. Then press it again to shift gears when the needle is in the green zone. <b>N</b> (or Shift) fires your one nitrous boost. <b>M</b> turns the sound off. Two players? Use the 2 PLAYERS button: <b>A</b>/<b>S</b> against <b>K</b>/<b>L</b>.</p>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/phaser/4.2.1/phaser.min.js"></script>
 <script>
@@ -210,12 +210,18 @@ const RACES = LEAGUES.flatMap((lg, li) => lg.races.map(r => Object.assign(r, { l
 const ENTRY_FEE = LEAGUES[0].entry;
 // A free warm-up race: it pays a little, so you can always earn a bit of cash
 const PRACTICE = { id: 'practice', title: 'Practice Run', name: 'Old Banger', car: 'muscle-black', power: 0.80, react: 0.40, shiftRpm: 0.84, mistake: 0.16, entry: 0, prize: 200 };
-const raceById = id => id === 'practice' ? PRACTICE : RACES.find(r => r.id === id);
-const SKINS = [
-  ...['red', 'yellow', 'green', 'black', 'blue', 'white'].flatMap(c => ['muscle-' + c, 'sport-' + c]),
-  'coupe-orange', 'coupe-purple', 'coupe-green', 'coupe-blue',
-  'super-red', 'super-white', 'super-black', 'super-yellow', 'super-blue',
+// Two players on one keyboard: both drive the same stock car, so skill decides it
+const VERSUS = { id: 'versus', title: '2 Player Race', name: 'Player 2', car: 'muscle-blue', power: 1.0, react: 0, shiftRpm: 1, mistake: 0, entry: 0, prize: 0 };
+const raceById = id => id === 'practice' ? PRACTICE : id === 'versus' ? VERSUS : RACES.find(r => r.id === id);
+// Every car body comes in 8 paint colours; the garage lets you repaint a car you own
+const BODIES = ['muscle', 'sport', 'coupe', 'super'];
+const PAINTS = [
+  { key: 'red', hex: 0xcd282d }, { key: 'orange', hex: 0xf07d1e }, { key: 'yellow', hex: 0xeebe28 }, { key: 'green', hex: 0x289646 },
+  { key: 'blue', hex: 0x2d64d7 }, { key: 'purple', hex: 0x8741c3 }, { key: 'black', hex: 0x2d2d37 }, { key: 'white', hex: 0xebeef5 },
 ];
+const SKINS = BODIES.flatMap(b => PAINTS.map(p => b + '-' + p.key));
+// the picture name for one of your cars, with the paint you chose (or its factory colour)
+const skinOf = car => { const [body, color] = car.skin.split('-'); return body + '-' + ((Save.data.paint && Save.data.paint[car.id]) || color); };
 
 // ---------------------------------------------------------------
 // Saved game: cash, cars you own, upgrades and races you have won (kept in the browser)
@@ -223,7 +229,7 @@ const SKINS = [
 const SAVE_KEY = 'dragRacerSave1';
 const Save = {
   data: null,
-  fresh() { return { cash: 5000, owned: [], current: null, upgrades: {}, beaten: {} }; },
+  fresh() { return { cash: 5000, owned: [], current: null, upgrades: {}, beaten: {}, paint: {} }; },
   load() {
     try { this.data = Object.assign(this.fresh(), JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); } catch (e) { this.data = this.fresh(); }
     // Shortcut for showing off: ?cash=50000 in the address sets your cash
@@ -242,6 +248,7 @@ const Save = {
     if (this.owns(car.id) || !this.carOpen(car) || !this.spend(car.price)) return false;
     this.data.owned.push(car.id); this.data.current = car.id; this.store(); return true;
   },
+  setPaint(carId, color) { this.data.paint[carId] = color; this.store(); },
   drive(id) { if (this.owns(id)) { this.data.current = id; this.store(); } },
   car() { return this.data.current ? carById(this.data.current) : null; },
   level(carId, key) { return (this.data.upgrades[carId] && this.data.upgrades[carId][key]) || 0; },
@@ -316,6 +323,35 @@ const Sound = {
     this.engine.frequency.setTargetAtTime(48 + rpm * 120 + jitter, now, 0.03);
     this.lowpass.frequency.setTargetAtTime(380 + rpm * 900, now, 0.05);
     this.engineGain.gain.setTargetAtTime(on && !muted ? 0.05 + rpm * 0.05 : 0, now, 0.05);
+  },
+
+  // --- menu music: a little looping tune made from beeps (no sound files) ---
+  music: { timer: null, step: 0, next: 0 },
+  note(f, when, d, type, vol) {
+    try {
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = type; o.frequency.setValueAtTime(f, when);
+      g.gain.setValueAtTime(vol, when); g.gain.exponentialRampToValueAtTime(0.001, when + d);
+      o.connect(g); g.connect(this.ctx.destination); o.start(when); o.stop(when + d + 0.02);
+    } catch (e) { /* sound is optional */ }
+  },
+  startMusic() {
+    if (!this.ctx || this.music.timer) return;
+    this.music.step = 0; this.music.next = this.ctx.currentTime + 0.1;
+    this.music.timer = setInterval(() => this.musicTick(), 100);
+  },
+  stopMusic() { if (this.music.timer) { clearInterval(this.music.timer); this.music.timer = null; } },
+  musicTick() {
+    const m = this.music, ctx = this.ctx;
+    if (!ctx || muted) { if (ctx) m.next = ctx.currentTime + 0.1; return; }
+    const BASS = [110, 110, 165, 110, 131, 131, 196, 131, 98, 98, 147, 98, 110, 110, 165, 147];
+    const LEAD = [440, 0, 523, 0, 659, 0, 523, 0, 392, 0, 494, 0, 587, 0, 523, 659];
+    while (m.next < ctx.currentTime + 0.3) {
+      const i = m.step % 16;
+      this.note(BASS[i], m.next, 0.17, 'triangle', 0.07);
+      if (LEAD[i]) this.note(LEAD[i], m.next, 0.14, 'square', 0.025);
+      m.next += 0.19; m.step++;
+    }
   },
 
   applyMute() { if (muted && this.engineGain && this.ctx) this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02); },
@@ -411,6 +447,7 @@ class MenuScene extends Phaser.Scene {
   }
 
   create() {
+    Sound.startMusic();
     for (const k of [...SKINS, 'wheel']) if (this.textures.exists(k)) this.textures.get(k).setFilter(Phaser.Textures.FilterMode.NEAREST);
     menuBackdrop(this);
     this.add.text(W / 2, 46, 'DRAG RACER', { fontFamily: FONT, fontSize: '54px', fontStyle: 'bold', color: '#ffd54a', stroke: '#2a0e00', strokeThickness: 8 }).setOrigin(0.5);
@@ -425,8 +462,10 @@ class MenuScene extends Phaser.Scene {
     uiButton(this, 170, 222, 250, 44, 'CAR SHOP', () => this.scene.start('shop'), { fill: has ? 0x2a2a3a : 0x6b4a00 });
     uiButton(this, 470, 222, 250, 44, 'UPGRADES', () => this.scene.start('upgrades'), { enabled: has });
 
-    if (car) carPicture(this, car.skin, W / 2, 308, 1.7);
-    else t(this, W / 2, 300, 'Buy a car, then race to earn cash.\nPractice pays ' + money(PRACTICE.prize) + ' a win; street races cost ' + money(ENTRY_FEE) + ' to enter.', 14, '#ffffff', { align: 'center', stroke: true });
+    uiButton(this, 100, 296, 150, 34, 'PAINT', () => this.scene.start('paint'), { enabled: has, size: 15 });
+    uiButton(this, W - 100, 296, 150, 34, '2 PLAYERS', () => this.scene.start('race', { raceId: 'versus' }), { size: 15 });
+    if (car) carPicture(this, skinOf(car), W / 2, 308, 1.7);
+    else t(this, W / 2, 292, 'Buy a car, then race to earn cash.\nPractice pays ' + money(PRACTICE.prize) + ' a win; street races cost ' + money(ENTRY_FEE) + ' to enter.', 13, '#ffffff', { align: 'center', stroke: true, wrap: 260 });
 
     t(this, W / 2, 346, 'Space / tap: launch and shift     N: nitrous     M: sound on/off', 12, '#dddddd', { stroke: true });
 
@@ -442,7 +481,7 @@ class MenuScene extends Phaser.Scene {
     this.input.on('pointerdown', () => this.unlockSound());
   }
 
-  unlockSound() { Sound.start(this); }   // a tap or key press is what lets the browser play sound
+  unlockSound() { Sound.start(this); Sound.startMusic(); }   // a tap or key press is what lets the browser play sound
 }
 
 // ---------------------------------------------------------------
@@ -453,6 +492,7 @@ class ShopScene extends Phaser.Scene {
   constructor() { super('shop'); }
 
   create() {
+    Sound.startMusic();
     menuBackdrop(this);
     backButton(this);
     const page = shopPage;
@@ -471,7 +511,7 @@ class ShopScene extends Phaser.Scene {
       const x = 110 + i * 210, top = 62;
       darkPanel(this, x, top + 140, 196, 280);
       t(this, x, top + 18, car.name, 21, open ? '#ffffff' : '#9a9ab0', { bold: true });
-      if (open) carPicture(this, car.skin, x, top + 62, 1.6);
+      if (open) carPicture(this, skinOf(car), x, top + 62, 1.6);
       else t(this, x, top + 62, '?', 40, '#6a6a7c', { bold: true });
       Object.entries(car.stars).forEach(([label, n], r) => {
         const y = top + 106 + r * 19;
@@ -499,12 +539,39 @@ class ShopScene extends Phaser.Scene {
 }
 
 // ---------------------------------------------------------------
+// Paint shop: pick a colour for the car you are driving (free)
+// ---------------------------------------------------------------
+class PaintScene extends Phaser.Scene {
+  constructor() { super('paint'); }
+
+  create() {
+    Sound.startMusic();
+    menuBackdrop(this);
+    backButton(this);
+    t(this, W / 2, 24, 'PAINT', 28, '#ffd54a', { bold: true, stroke: true });
+    const car = Save.car();
+    if (!car) { t(this, W / 2, 180, 'Buy a car first.', 22, '#ffffff', { stroke: true }); return; }
+    darkPanel(this, W / 2, 190, 560, 270);
+    t(this, W / 2, 62, car.name, 20, '#ffffff', { bold: true, stroke: true });
+    carPicture(this, skinOf(car), W / 2, 150, 2.6);
+    const current = skinOf(car).split('-')[1];
+    PAINTS.forEach((pt, i) => {
+      const x = 118 + i * 58, y = 250, here = pt.key === current;
+      const sw = this.add.rectangle(x, y, 44, 44, pt.hex).setStrokeStyle(here ? 5 : 2, here ? 0xffd54a : 0x888894).setInteractive({ useHandCursor: true });
+      sw.on('pointerup', () => { Save.setPaint(car.id, pt.key); this.scene.restart(); });
+    });
+    t(this, W / 2, 292, 'Tap a colour to repaint your ' + car.name + '. It is free!', 14, '#dddddd', { stroke: true });
+  }
+}
+
+// ---------------------------------------------------------------
 // Upgrade shop
 // ---------------------------------------------------------------
 class UpgradeScene extends Phaser.Scene {
   constructor() { super('upgrades'); }
 
   create() {
+    Sound.startMusic();
     menuBackdrop(this);
     backButton(this);
     const car = Save.car();
@@ -513,7 +580,7 @@ class UpgradeScene extends Phaser.Scene {
     if (!car) { t(this, W / 2, 180, 'Buy a car first.', 22, '#ffffff', { stroke: true }); return; }
 
     darkPanel(this, W / 2, 200, 610, 280);
-    carPicture(this, car.skin, 566, 62, 0.9);
+    carPicture(this, skinOf(car), 566, 62, 0.9);
     t(this, 326, 62, car.name, 18, '#ffffff', { bold: true, stroke: true });
     UPGRADES.forEach((up, i) => {
       const y = 112 + i * 58, lv = Save.level(car.id, up.key);
@@ -539,6 +606,7 @@ class SelectScene extends Phaser.Scene {
   constructor() { super('select'); }
 
   create() {
+    Sound.startMusic();
     menuBackdrop(this);
     backButton(this);
     if (leaguePick < 0 || !Save.leagueOpen(leaguePick)) {
@@ -584,7 +652,7 @@ class SelectScene extends Phaser.Scene {
 class RaceScene extends Phaser.Scene {
   constructor() { super('race'); }
 
-  init(data) { this.raceId = (data && data.raceId) || 'practice'; }
+  init(data) { this.raceId = (data && data.raceId) || 'practice'; this.bet = (data && data.bet) || 0; }
 
   // Pictures drawn in code (no image files needed): grandstand crowd, asphalt, finish checkers
   makeTextures() {
@@ -617,9 +685,12 @@ class RaceScene extends Phaser.Scene {
 
   create() {
     this.makeTextures();
+    Sound.stopMusic();
     this.opp = raceById(this.raceId);
+    this.versus = this.raceId === 'versus';
     this.leaving = false;                                   // Phaser reuses this same scene object for every race, so reset these each time
-    if (!Save.car() || !Save.spend(this.opp.entry)) { this.scene.start('menu'); return; }   // no car, or can't pay the entry fee
+    // a double-or-nothing race costs your stake instead of the entry fee
+    if (!this.versus && (!Save.car() || !Save.spend(this.bet || this.opp.entry))) { this.scene.start('menu'); return; }   // no car, or can't pay
     this.t = 0;                      // our own clock, in seconds
     this.state = 'ready';            // ready -> tree -> racing -> done
     this.treeStart = 1.4 + Math.random() * 0.9;   // when the first amber comes on (after the "ready" pause)
@@ -627,14 +698,18 @@ class RaceScene extends Phaser.Scene {
     this.litAmbers = 0; this.greenLit = false;
     this.fouled = false; this.reaction = null;
     this.shiftCounts = { perfect: 0, good: 0, early: 0, late: 0 };
-    this.resultShown = false; this.doneAt = null; this.resultAt = 0;
+    this.resultShown = false; this.doneAt = null; this.resultAt = 0; this.firstAt = undefined;
     this.won = false;
 
     this.myCar = Save.car();
-    this.player = Save.makeRacer();
+    this.player = this.versus ? new Racer(1.0) : Save.makeRacer();
     this.rival = new Racer(this.opp.power);
     this.ai = new AiDriver(this.opp);
-    this.aiLaunchAt = this.greenAt + this.opp.react + Math.random() * 0.1;
+    this.aiLaunchAt = this.versus ? Infinity : this.greenAt + this.opp.react + Math.random() * 0.1;   // in a 2 player race, player 2 launches the rival car
+    // 2 player extras
+    this.reaction2 = null; this.fouled2 = false; this.shiftCounts2 = { perfect: 0, good: 0, early: 0, late: 0 };
+    this.p1Skin = 'muscle-red'; this.p2Skin = 'muscle-blue';
+    if (this.versus && this.myCar) { const col = skinOf(this.myCar).split('-')[1]; this.p1Skin = 'muscle-' + col; this.p2Skin = col === 'blue' ? 'muscle-yellow' : 'muscle-blue'; }
 
     // --- the world ---
     for (let i = 0; i < 6; i++) this.add.rectangle(W / 2, i * 26 + 13, W, 26, [0x4aa3ff, 0x6bb6ff, 0x8cc6ff, 0xa9d4ff, 0xc3e0ff, 0xd9ecff][i]).setScrollFactor(0);
@@ -664,20 +739,22 @@ class RaceScene extends Phaser.Scene {
       const flame = this.add.graphics().setDepth(depth - 1);
       return { shadow, body, wheels, flame, baseY, depth };
     };
-    this.rivalCar = this.makeCar(this.opp.car, 236, 20);
-    this.playerCar = this.makeCar(this.myCar.skin, 286, 30);
+    this.rivalCar = this.makeCar(this.versus ? this.p2Skin : this.opp.car, 236, 20);
+    this.playerCar = this.makeCar(this.versus ? this.p1Skin : skinOf(this.myCar), 286, 30);
     this.popups = [];
 
     // --- HUD (fixed on screen) ---
     const hud = (o) => o.setScrollFactor(0).setDepth(60);
     this.treeG = hud(this.add.graphics());
     this.timeText = hud(this.add.text(10, 8, '', { fontFamily: FONT, fontSize: '20px', fontStyle: 'bold', color: '#ffffff', stroke: '#000', strokeThickness: 4 }));
-    this.nameText = hud(this.add.text(W - 10, 8, 'vs ' + this.opp.name, { fontFamily: FONT, fontSize: '16px', color: '#ffffff', stroke: '#000', strokeThickness: 4 }).setOrigin(1, 0));
+    this.nameText = hud(this.add.text(W - 10, 8, this.versus ? '' : 'vs ' + this.opp.name + (this.bet ? '  (bet ' + money(this.bet) + ')' : ''), { fontFamily: FONT, fontSize: '16px', color: '#ffffff', stroke: '#000', strokeThickness: 4 }).setOrigin(1, 0));
     this.speedText = hud(this.add.text(W / 2, 296, '', { fontFamily: FONT, fontSize: '22px', fontStyle: 'bold', color: '#ffffff', stroke: '#000', strokeThickness: 4 }).setOrigin(0.5));
     this.gearText = hud(this.add.text(120, 332, '', { fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#ffd54a' }).setOrigin(0.5));
     this.nitroText = hud(this.add.text(520, 332, '', { fontFamily: FONT, fontSize: '18px', fontStyle: 'bold', color: '#7fe9ff' }).setOrigin(0.5));
     this.bigText = hud(this.add.text(W / 2, 175, '', { fontFamily: FONT, fontSize: '40px', fontStyle: 'bold', color: '#ffffff', stroke: '#000', strokeThickness: 7, align: 'center' }).setOrigin(0.5)).setDepth(70);
     this.tachG = hud(this.add.graphics());
+    this.tach2G = hud(this.add.graphics());
+    this.p2Text = hud(this.add.text(W - 10, 8, '', { fontFamily: FONT, fontSize: '15px', fontStyle: 'bold', color: '#ffd54a', stroke: '#000', strokeThickness: 4, align: 'right' }).setOrigin(1, 0));
     this.progG = hud(this.add.graphics());
 
     // touch buttons (shown once you touch the screen)
@@ -690,14 +767,18 @@ class RaceScene extends Phaser.Scene {
     circle(586, 322, 34, 'SHIFT');
     circle(54, 322, 28, 'NITRO');
 
-    this.keys = this.input.keyboard.addKeys({ space: 'SPACE', up: 'UP', n: 'N', shift: 'SHIFT', down: 'DOWN', enter: 'ENTER' });
+    this.keys = this.input.keyboard.addKeys({ space: 'SPACE', up: 'UP', n: 'N', shift: 'SHIFT', down: 'DOWN', enter: 'ENTER', a: 'A', s: 'S', k: 'K', l: 'L' });
     this.input.on('pointerdown', p => {
-      if (this.resultShown) return;
+      if (this.resultShown || this.versus) return;
       const nitroBtn = Phaser.Math.Distance.Between(p.x, p.y, 54, 322) < 42;
       if (nitroBtn) this.pressNitro(); else this.pressMain();
     });
 
-    this.bigText.setText(this.opp.title);
+    this.bigText.setText(this.versus ? '2 PLAYER RACE' : this.opp.title);
+    if (this.versus) {
+      this.add.text(10, 36, 'P1: A = go / shift,  S = nitro', { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#ff8a80', stroke: '#000', strokeThickness: 3 }).setScrollFactor(0).setDepth(60);
+      this.add.text(10, 52, 'P2: K = go / shift,  L = nitro', { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: '#82b1ff', stroke: '#000', strokeThickness: 3 }).setScrollFactor(0).setDepth(60);
+    }
     this.updateWorld();
   }
 
@@ -708,14 +789,14 @@ class RaceScene extends Phaser.Scene {
     if (this.state === 'tree' && this.t >= this.treeStart && this.t < this.greenAt) {   // jumped the light!
       this.fouled = true;
       Sound.foul();
-      this.bigText.setText('RED LIGHT!').setColor('#ff5252');
+      this.bigText.setText(this.versus ? 'P1 RED LIGHT!' : 'RED LIGHT!').setColor('#ff5252');
+      if (this.versus) this.time.delayedCall(1200, () => { if (!this.resultShown) this.bigText.setText(''); });
       return;
     }
     if (this.state === 'racing' && !this.player.launched) {
       this.reaction = this.t - this.greenAt;
       this.player.launch(this.reaction);
-      this.bigText.setText(this.reaction < 0.25 ? 'GREAT LAUNCH!' : 'GO!').setColor('#69f0ae');
-      this.time.delayedCall(900, () => { if (!this.resultShown) this.bigText.setText(''); });
+      if (!this.versus) { this.bigText.setText(this.reaction < 0.25 ? 'GREAT LAUNCH!' : 'GO!').setColor('#69f0ae'); this.time.delayedCall(900, () => { if (!this.resultShown) this.bigText.setText(''); }); }
       return;
     }
     if (this.state === 'racing' && this.player.launched) {
@@ -728,13 +809,28 @@ class RaceScene extends Phaser.Scene {
     if (this.state === 'racing' && this.player.nitro()) { Sound.nitro(); this.popup('nitro'); }
   }
 
+  // Player 2 (2 player race only): the same moves for the rival car
+  pressMain2() {
+    if (this.state === 'done' || this.fouled2) return;
+    if (this.state === 'tree' && this.t >= this.treeStart && this.t < this.greenAt) { this.fouled2 = true; Sound.foul(); this.flash('P2 RED LIGHT!', '#82b1ff'); return; }
+    if (this.state === 'racing' && !this.rival.launched) {
+      this.reaction2 = this.t - this.greenAt; this.rival.launch(this.reaction2); return;
+    }
+    if (this.state === 'racing' && this.rival.launched) {
+      const rating = this.rival.shift();
+      if (rating) { this.shiftCounts2[rating] += 1; Sound.shift(rating); this.popup(rating, this.rival); }
+    }
+  }
+  pressNitro2() { if (this.state === 'racing' && this.rival.nitro()) { Sound.nitro(); this.popup('nitro', this.rival); } }
+  flash(msg, color) { this.bigText.setText(msg).setColor(color); this.time.delayedCall(1200, () => { if (!this.resultShown) this.bigText.setText(''); }); }
+
   // A little message above the player's car
-  popup(kind) {
+  popup(kind, racer = this.player) {
     const label = { perfect: 'PERFECT!', good: 'Good', early: 'Too early', late: 'Too late!', nitro: 'NITROUS!' }[kind];
     const color = { perfect: '#69f0ae', good: '#ffffff', early: '#ffcc80', late: '#ff5252', nitro: '#7fe9ff' }[kind];
-    const x = START_X + this.player.d * PX_PER_M - 60;
-    const t = this.add.text(x, 220, label, { fontFamily: FONT, fontSize: '22px', fontStyle: 'bold', color, stroke: '#000', strokeThickness: 4 }).setOrigin(0.5).setDepth(65);
-    this.tweens.add({ targets: t, y: 190, alpha: 0, duration: 900, onComplete: () => t.destroy() });
+    const x = START_X + racer.d * PX_PER_M - 60;
+    const t = this.add.text(x, racer === this.player ? 220 : 172, label, { fontFamily: FONT, fontSize: '22px', fontStyle: 'bold', color, stroke: '#000', strokeThickness: 4 }).setOrigin(0.5).setDepth(65);
+    this.tweens.add({ targets: t, y: racer === this.player ? 190 : 142, alpha: 0, duration: 900, onComplete: () => t.destroy() });
   }
 
   // ---- drawing ----
@@ -763,7 +859,7 @@ class RaceScene extends Phaser.Scene {
     this.drawCar(this.rivalCar, this.rival, delta);
     this.drawCar(this.playerCar, this.player, delta);
     const cam = this.cameras.main;
-    const frontX = START_X + this.player.d * PX_PER_M;
+    const frontX = START_X + (this.versus ? Math.max(this.player.d, this.rival.d) : this.player.d) * PX_PER_M;
     cam.scrollX = Phaser.Math.Clamp(frontX - 440, 0, FINISH_X + 400 - W);
     this.stands.tilePositionX = cam.scrollX * 0.35;
     this.road.tilePositionX = cam.scrollX;
@@ -783,16 +879,16 @@ class RaceScene extends Phaser.Scene {
     lamp(4, this.greenLit, 0x00e676);
   }
 
-  drawTach() {
-    const g = this.tachG; g.clear();
-    const x0 = 160, w = 320, y = 322, h = 16, max = 1.1;
+  drawTach(g = this.tachG, racer = this.player, x0 = 160, y = 322, w = 320, h = 16) {
+    g.clear();
+    const max = 1.1;
     const px = r => x0 + (r / max) * w;
     g.fillStyle(0x000000, 0.6); g.fillRect(x0 - 3, y - 3, w + 6, h + 6);
     g.fillStyle(0x3d4a63, 1); g.fillRect(x0, y, px(0.80) - x0, h);                     // low revs
     g.fillStyle(0xe0b030, 1); g.fillRect(px(0.80), y, px(0.92) - px(0.80), h);         // ok
     g.fillStyle(0x23c45e, 1); g.fillRect(px(0.92), y, px(1.0) - px(0.92), h);          // PERFECT zone
     g.fillStyle(0xd32f2f, 1); g.fillRect(px(1.0), y, x0 + w - px(1.0), h);             // over the limiter
-    const r = Math.min(this.player.rpm, max);
+    const r = Math.min(racer.rpm, max);
     g.fillStyle(0xffffff, 1); g.fillRect(px(r) - 2, y - 6, 4, h + 12);                 // the needle
     g.lineStyle(2, 0xffffff, 1); g.strokeRect(x0, y, w, h);
   }
@@ -814,8 +910,15 @@ class RaceScene extends Phaser.Scene {
     // keys
     const K = Phaser.Input.Keyboard.JustDown;
     if (!this.resultShown) {
-      if (K(this.keys.space) || K(this.keys.up)) this.pressMain();
-      if (K(this.keys.n) || K(this.keys.shift) || K(this.keys.down)) this.pressNitro();
+      if (this.versus) {
+        if (K(this.keys.a) || K(this.keys.space)) this.pressMain();
+        if (K(this.keys.s) || K(this.keys.n)) this.pressNitro();
+        if (K(this.keys.k) || K(this.keys.up)) this.pressMain2();
+        if (K(this.keys.l) || K(this.keys.down)) this.pressNitro2();
+      } else {
+        if (K(this.keys.space) || K(this.keys.up)) this.pressMain();
+        if (K(this.keys.n) || K(this.keys.shift) || K(this.keys.down)) this.pressNitro();
+      }
     } else if (this.t > this.resultAt + 0.5 && (K(this.keys.space) || K(this.keys.enter))) {
       this.goNext();
     }
@@ -834,18 +937,23 @@ class RaceScene extends Phaser.Scene {
 
     // the opponent launches (an AI that jumped the light never happens: it always reacts after green)
     if (this.state === 'racing' && !this.rival.launched && this.t >= this.aiLaunchAt) this.rival.launch(this.opp.react);
-    this.ai.update(this.rival);
+    if (!this.versus) this.ai.update(this.rival);
 
     this.player.update(dt);
     this.rival.update(dt);
 
     // timer text, speed, gear
     const raceTime = this.player.launched ? (this.player.finished ? this.player.finishEt : this.player.et) : 0;
-    this.timeText.setText('TIME ' + fmt(raceTime));
+    this.timeText.setText((this.versus ? 'P1 ' : '') + 'TIME ' + fmt(raceTime));
     this.speedText.setText(Math.round(this.player.v * 2.237) + ' mph');
     this.gearText.setText('GEAR ' + (this.player.gear + 1));
     this.nitroText.setText(this.player.nitroUsed ? (this.player.nitroLeft > 0 ? 'NITRO!' : 'nitro used') : 'NITRO READY');
     this.nitroText.setColor(this.player.nitroUsed ? '#7a8a99' : '#7fe9ff');
+    if (this.versus) {
+      const r2 = this.rival;
+      this.p2Text.setText('P2  ' + Math.round(r2.v * 2.237) + ' mph   GEAR ' + (r2.gear + 1) + '   ' + (r2.nitroUsed ? 'nitro used' : 'NITRO READY'));
+      this.drawTach(this.tach2G, r2, 400, 34, 230, 10);
+    }
 
     this.updateWorld(dt);
     this.drawTree(); this.drawTach(); this.drawProgress();
@@ -855,7 +963,15 @@ class RaceScene extends Phaser.Scene {
     this.touchObjs.forEach(o => o.setVisible(usingTouch));
 
     // end of the race
-    if (!this.resultShown) {
+    if (!this.resultShown && this.versus) {
+      const one = this.player.finished || this.rival.finished;
+      const bothFouled = this.fouled && this.fouled2;
+      const over = bothFouled ? this.t > this.greenAt + 1.5
+        : (one && (this.t - this.firstFinishAt(one) > 1.2 || (this.player.finished && this.rival.finished))) || this.t > this.greenAt + 25
+          || ((this.fouled || this.fouled2) && this.t > this.greenAt + 12 && !this.player.launched && !this.rival.launched);
+      if (one && this.firstAt === undefined) this.firstAt = this.t;
+      if (over) this.showVersusResult();
+    } else if (!this.resultShown) {
       const over = this.fouled ? this.t > this.greenAt + 2.5
         : (this.player.finished || (this.rival.finished && this.t - (this.aiLaunchAt + this.rival.finishEt) > 6) || this.t > this.greenAt + 25);
       if (over) {
@@ -876,7 +992,7 @@ class RaceScene extends Phaser.Scene {
     let leagueNote = '';
     if (won) {
       const first = race.id !== 'practice' && !Save.beaten(race.id);
-      Save.addCash(race.prize); if (race.id !== 'practice') Save.markBeaten(race.id); Sound.win();
+      Save.addCash(this.bet ? this.bet * 2 : race.prize); if (race.id !== 'practice') Save.markBeaten(race.id); Sound.win();
       const lg = LEAGUES[race.league];
       if (first && race.league !== undefined && lg.races[lg.races.length - 1] === race)
         leagueNote = LEAGUES[race.league + 1] ? 'NEW LEAGUE OPEN: ' + LEAGUES[race.league + 1].name + '!  New cars are in the shop.' : 'YOU ARE THE CHAMPION OF DRAG RACER!';
@@ -894,7 +1010,8 @@ class RaceScene extends Phaser.Scene {
       const c = this.shiftCounts;
       lines.push('Shifts:  ' + c.perfect + ' perfect,  ' + c.good + ' good,  ' + c.early + ' early,  ' + c.late + ' late');
     }
-    lines.push(won ? 'Prize: +' + money(race.prize) + '     Cash: ' + money(Save.cash)
+    if (this.bet) lines.push(won ? 'DOUBLE OR NOTHING won!  +' + money(this.bet * 2) + '     Cash: ' + money(Save.cash) : 'You lost your ' + money(this.bet) + ' bet.     Cash: ' + money(Save.cash));
+    else lines.push(won ? 'Prize: +' + money(race.prize) + '     Cash: ' + money(Save.cash)
                    : (race.entry > 0 ? 'You lost the ' + money(race.entry) + ' entry fee.     ' : '') + 'Cash: ' + money(Save.cash));
 
     if (leagueNote) lines.push(leagueNote);
@@ -910,14 +1027,48 @@ class RaceScene extends Phaser.Scene {
     const objs = [];
     const add = o => { o.setScrollFactor(0); objs.push(o); return o; };
     add(this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.7).setDepth(90));
-    add(this.add.rectangle(W / 2, 178, 540, 270, 0x1d1d28).setStrokeStyle(4, 0xffd54a).setDepth(91));
-    add(this.add.text(W / 2, 82, title, { fontFamily: FONT, fontSize: '44px', fontStyle: 'bold', color, stroke: '#000', strokeThickness: 6 }).setOrigin(0.5).setDepth(92));
-    add(this.add.text(W / 2, leagueNote ? 152 : 160, lines.join('\n'), { fontFamily: FONT, fontSize: '15px', color: '#ffffff', align: 'center', lineSpacing: 9 }).setOrigin(0.5).setDepth(92));
-    const main = uiButton(this, W / 2, 244, 380, 42, label, () => this.goNext(), { fill: 0xffd54a, stroke: 0x2a1a00, color: '#2a1a00', hover: 0xffe082, size: 17 });
-    const menu = uiButton(this, W / 2, 292, 200, 30, 'Menu', () => this.goMenu(), { size: 14 });
-    [main.box, menu.box].forEach(o => { o.setScrollFactor(0).setDepth(93); objs.push(o); });
-    [main.text, menu.text].forEach(o => { o.setScrollFactor(0).setDepth(94); objs.push(o); });
-    if (!usingTouch) add(this.add.text(W / 2, 316, 'or press Space', { fontFamily: FONT, fontSize: '12px', color: '#aab' }).setOrigin(0.5).setDepth(93));
+    add(this.add.rectangle(W / 2, 186, 540, 292, 0x1d1d28).setStrokeStyle(4, 0xffd54a).setDepth(91));
+    add(this.add.text(W / 2, 80, title, { fontFamily: FONT, fontSize: '44px', fontStyle: 'bold', color, stroke: '#000', strokeThickness: 6 }).setOrigin(0.5).setDepth(92));
+    add(this.add.text(W / 2, leagueNote ? 150 : 158, lines.join('\n'), { fontFamily: FONT, fontSize: '14px', color: '#ffffff', align: 'center', lineSpacing: leagueNote ? 4 : 9 }).setOrigin(0.5).setDepth(92));
+    const main = uiButton(this, W / 2, 230, 380, 40, label, () => this.goNext(), { fill: 0xffd54a, stroke: 0x2a1a00, color: '#2a1a00', hover: 0xffe082, size: 17 });
+    // after a win you can bet what you just won on beating the same driver again
+    const stake = this.bet ? this.bet * 2 : race.prize;
+    const canBet = won && race.id !== 'practice' && Save.cash >= stake;
+    const dbl = uiButton(this, W / 2, 274, 380, 34, 'DOUBLE OR NOTHING  (bet ' + money(stake) + ')', () => this.goBet(stake), { size: 15, fill: 0x6b1b1b, stroke: 0xff8a80, hover: 0x8a2a2a, enabled: canBet });
+    const menu = uiButton(this, W / 2, 312, 200, 28, 'Menu', () => this.goMenu(), { size: 14 });
+    [main.box, dbl.box, menu.box].forEach(o => { o.setScrollFactor(0).setDepth(93); objs.push(o); });
+    [main.text, dbl.text, menu.text].forEach(o => { o.setScrollFactor(0).setDepth(94); objs.push(o); });
+    if (!canBet) { dbl.box.setVisible(false); dbl.text.setVisible(false); }
+    if (!usingTouch) add(this.add.text(W / 2, 335, 'or press Space', { fontFamily: FONT, fontSize: '12px', color: '#aab' }).setOrigin(0.5).setDepth(93));
+  }
+
+  firstFinishAt() { return this.firstAt === undefined ? this.t : this.firstAt; }
+
+  // 2 player results
+  showVersusResult() {
+    this.resultShown = true; this.resultAt = this.t; this.state = 'done';
+    const p1 = this.player, p2 = this.rival;
+    const at1 = p1.finished && !this.fouled ? this.greenAt + (this.reaction || 0) + p1.finishEt : Infinity;
+    const at2 = p2.finished && !this.fouled2 ? this.greenAt + (this.reaction2 || 0) + p2.finishEt : Infinity;
+    let title, color;
+    if (this.fouled && this.fouled2) { title = 'BOTH RED-LIT!'; color = '#ffcc80'; }
+    else if (at1 === Infinity && at2 === Infinity) { title = 'NO WINNER'; color = '#ffcc80'; }
+    else if (at1 < at2) { title = 'PLAYER 1 WINS!'; color = '#ff8a80'; }
+    else { title = 'PLAYER 2 WINS!'; color = '#82b1ff'; }
+    if (title.includes('WINS')) Sound.win(); else Sound.lose();
+    const line = (n, p, f, rea, c) => n + ':  ' + (f ? 'red light' : p.finished ? fmt(p.finishEt) + ' s' : '---') + '    reaction ' + (rea === null ? '---' : fmt(rea, 3) + ' s') + '    ' + c.perfect + ' perfect, ' + c.good + ' good';
+    const lines = [line('Player 1', p1, this.fouled, this.reaction, this.shiftCounts), line('Player 2', p2, this.fouled2, this.reaction2, this.shiftCounts2)];
+    this.nextRaceId = 'versus';
+    const objs = [];
+    const add = o => { o.setScrollFactor(0); objs.push(o); return o; };
+    add(this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.7).setDepth(90));
+    add(this.add.rectangle(W / 2, 178, 540, 250, 0x1d1d28).setStrokeStyle(4, 0xffd54a).setDepth(91));
+    add(this.add.text(W / 2, 84, title, { fontFamily: FONT, fontSize: '42px', fontStyle: 'bold', color, stroke: '#000', strokeThickness: 6 }).setOrigin(0.5).setDepth(92));
+    add(this.add.text(W / 2, 150, lines.join('\n'), { fontFamily: FONT, fontSize: '14px', color: '#ffffff', align: 'center', lineSpacing: 10 }).setOrigin(0.5).setDepth(92));
+    const main = uiButton(this, W / 2, 226, 300, 40, 'Rematch', () => this.goNext(), { fill: 0xffd54a, stroke: 0x2a1a00, color: '#2a1a00', hover: 0xffe082, size: 17 });
+    const menu = uiButton(this, W / 2, 276, 200, 30, 'Menu', () => this.goMenu(), { size: 14 });
+    [main.box, menu.box].forEach(o => o.setScrollFactor(0).setDepth(93));
+    [main.text, menu.text].forEach(o => o.setScrollFactor(0).setDepth(94));
   }
 
   reactionValue() { return this.reaction === null ? 0 : this.reaction; }
@@ -929,6 +1080,7 @@ class RaceScene extends Phaser.Scene {
     if (this.nextRaceId) this.scene.start('race', { raceId: this.nextRaceId }); else this.scene.start('menu');
   }
 
+  goBet(stake) { if (this.leaving) return; this.leaving = true; Sound.start(this); this.scene.start('race', { raceId: this.opp.id, bet: stake }); }
   goMenu() { if (this.leaving) return; this.leaving = true; this.scene.start('menu'); }
 }
 
@@ -941,7 +1093,7 @@ const config = {
   loader: { imageLoadType: 'HTMLImageElement' },   // lets images load even when the page is opened from a file
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   input: { activePointers: 3 },
-  scene: [MenuScene, ShopScene, UpgradeScene, SelectScene, RaceScene],
+  scene: [MenuScene, ShopScene, UpgradeScene, PaintScene, SelectScene, RaceScene],
 };
 new Phaser.Game(config);
 </script>
