@@ -140,14 +140,31 @@ class AiDriver {
 // The cars you can buy, the upgrades, and the street races
 // ---------------------------------------------------------------
 // power/launch/top are what the Racer uses; the *Stars numbers (1 to 5) are just for the shop's bars.
+// tier 0 = starter cars, 1 = Pro cars (unlock with the Pro League), 2 = Legend cars (unlock with the Legends league)
+// upMult makes upgrades cost more on faster cars
 const CARS = [
-  { id: 'brawler',  name: 'Brawler',   skin: 'muscle-red',    price: 5000, power: 1.00, launch: 1.05, top: 0.97,
+  { id: 'brawler',  name: 'Brawler',   skin: 'muscle-red',    tier: 0, upMult: 1, price: 5000, power: 1.00, launch: 1.05, top: 0.97,
     stars: { Power: 3, Launch: 5, 'Top speed': 2 }, blurb: 'Classic muscle. Hits the line hard, runs out of breath up top.' },
-  { id: 'goldrush', name: 'Gold Rush', skin: 'muscle-yellow', price: 5000, power: 1.00, launch: 1.00, top: 1.00,
+  { id: 'goldrush', name: 'Gold Rush', skin: 'muscle-yellow', tier: 0, upMult: 1, price: 5000, power: 1.00, launch: 1.00, top: 1.00,
     stars: { Power: 3, Launch: 3, 'Top speed': 3 }, blurb: 'Classic muscle. A balanced all-rounder with no weak spots.' },
-  { id: 'bolt',     name: 'Bolt',      skin: 'sport-blue',    price: 5000, power: 1.03, launch: 0.90, top: 1.06,
+  { id: 'bolt',     name: 'Bolt',      skin: 'sport-blue',    tier: 0, upMult: 1, price: 5000, power: 1.03, launch: 0.90, top: 1.06,
     stars: { Power: 4, Launch: 2, 'Top speed': 5 }, blurb: 'Modern sports car. Slow off the line, flies at the top end.' },
+
+  { id: 'hornet',   name: 'Hornet',    skin: 'coupe-orange',  tier: 1, upMult: 2, price: 20000, power: 1.10, launch: 1.08, top: 1.00,
+    stars: { Power: 3, Launch: 4, 'Top speed': 3 }, blurb: 'Pro coupe. Stings off the line and stays strong the whole run.' },
+  { id: 'razor',    name: 'Razor',     skin: 'coupe-purple',  tier: 1, upMult: 2, price: 24000, power: 1.13, launch: 0.98, top: 1.10,
+    stars: { Power: 4, Launch: 3, 'Top speed': 4 }, blurb: 'Pro coupe. Sharp all round, with a long, fast top end.' },
+  { id: 'kicker',   name: 'Kicker',    skin: 'coupe-green',   tier: 1, upMult: 2, price: 22000, power: 1.08, launch: 1.20, top: 0.98,
+    stars: { Power: 3, Launch: 5, 'Top speed': 3 }, blurb: 'Pro coupe. The best launch in the game. Win it at the green light!' },
+
+  { id: 'stinger',  name: 'Stinger',   skin: 'super-red',     tier: 2, upMult: 4, price: 70000, power: 1.26, launch: 1.12, top: 1.08,
+    stars: { Power: 4, Launch: 4, 'Top speed': 3 }, blurb: 'Legend supercar. Brutal acceleration and a mean streak.' },
+  { id: 'spectre',  name: 'Spectre',   skin: 'super-black',   tier: 2, upMult: 4, price: 85000, power: 1.30, launch: 1.00, top: 1.20,
+    stars: { Power: 4, Launch: 3, 'Top speed': 5 }, blurb: 'Legend supercar. Slips through the air faster than anything.' },
+  { id: 'apex',     name: 'Apex',      skin: 'super-white',   tier: 2, upMult: 4, price: 120000, power: 1.38, launch: 1.15, top: 1.16,
+    stars: { Power: 5, Launch: 5, 'Top speed': 4 }, blurb: 'The ultimate machine. Only a champion can afford it.' },
 ];
+const TIER_NAMES = ['STARTER CARS', 'PRO CARS', 'LEGEND CARS'];
 const carById = id => CARS.find(c => c.id === id);
 
 // Each upgrade has 3 levels; costs[i] is the price of level i+1
@@ -158,22 +175,47 @@ const UPGRADES = [
   { key: 'gears',  name: 'Transmission', desc: 'Faster shifts, less time lost',      costs: [1200, 2000, 3200] },
 ];
 
-const ENTRY_FEE = 500;
-// The street races, easiest first. power = how strong the opponent's car is, react = their reaction time (seconds).
-const RACES = [
-  { id: 'r1', title: 'Parking Lot Pick-up', name: 'Rookie Rick',  car: 'sport-white',  power: 0.86, react: 0.34, shiftRpm: 0.86, mistake: 0.14, entry: ENTRY_FEE, prize: 900 },
-  { id: 'r2', title: 'Gas Station Run',     name: 'Street Sam',   car: 'muscle-green', power: 0.90, react: 0.30, shiftRpm: 0.89, mistake: 0.12, entry: ENTRY_FEE, prize: 1000 },
-  { id: 'r3', title: 'Bridge Showdown',     name: 'Neon Nina',    car: 'sport-red',    power: 0.94, react: 0.27, shiftRpm: 0.91, mistake: 0.10, entry: ENTRY_FEE, prize: 1250 },
-  { id: 'r4', title: 'Harbor Sprint',       name: 'Tommy Torque', car: 'muscle-black', power: 0.98, react: 0.24, shiftRpm: 0.93, mistake: 0.08, entry: ENTRY_FEE, prize: 1500 },
-  { id: 'r5', title: 'Downtown Dash',       name: 'Drift Dana',   car: 'sport-green',  power: 1.02, react: 0.22, shiftRpm: 0.94, mistake: 0.07, entry: ENTRY_FEE, prize: 1900 },
-  { id: 'r6', title: 'Highway Hustle',      name: 'Big Mike',     car: 'muscle-blue',  power: 1.06, react: 0.20, shiftRpm: 0.95, mistake: 0.06, entry: ENTRY_FEE, prize: 2400 },
-  { id: 'r7', title: 'Midnight Mile',       name: 'Champ Chloe',  car: 'sport-black',  power: 1.10, react: 0.18, shiftRpm: 0.95, mistake: 0.05, entry: ENTRY_FEE, prize: 3000 },
-  { id: 'r8', title: 'King of the Strip',   name: 'The Phantom',  car: 'muscle-white', power: 1.18, react: 0.16, shiftRpm: 0.96, mistake: 0.04, entry: ENTRY_FEE, prize: 4000 },
+// Leagues: beat the last racer of one league to unlock the next. Every race in a league has the same entry fee.
+// power = how strong the opponent's car is, react = their reaction time (seconds).
+const LEAGUES = [
+  { id: 'street', name: 'Street', entry: 500, races: [
+    { id: 'r1', title: 'Parking Lot Pick-up', name: 'Rookie Rick',  car: 'sport-white',  power: 0.86, react: 0.34, shiftRpm: 0.86, mistake: 0.14, prize: 900 },
+    { id: 'r2', title: 'Gas Station Run',     name: 'Street Sam',   car: 'muscle-green', power: 0.90, react: 0.30, shiftRpm: 0.89, mistake: 0.12, prize: 1000 },
+    { id: 'r3', title: 'Bridge Showdown',     name: 'Neon Nina',    car: 'sport-red',    power: 0.94, react: 0.27, shiftRpm: 0.91, mistake: 0.10, prize: 1250 },
+    { id: 'r4', title: 'Harbor Sprint',       name: 'Tommy Torque', car: 'muscle-black', power: 0.98, react: 0.24, shiftRpm: 0.93, mistake: 0.08, prize: 1500 },
+    { id: 'r5', title: 'Downtown Dash',       name: 'Drift Dana',   car: 'sport-green',  power: 1.02, react: 0.22, shiftRpm: 0.94, mistake: 0.07, prize: 1900 },
+    { id: 'r6', title: 'Highway Hustle',      name: 'Big Mike',     car: 'muscle-blue',  power: 1.06, react: 0.20, shiftRpm: 0.95, mistake: 0.06, prize: 2400 },
+    { id: 'r7', title: 'Midnight Mile',       name: 'Champ Chloe',  car: 'sport-black',  power: 1.10, react: 0.18, shiftRpm: 0.95, mistake: 0.05, prize: 3000 },
+    { id: 'r8', title: 'King of the Strip',   name: 'The Phantom',  car: 'muscle-white', power: 1.18, react: 0.16, shiftRpm: 0.96, mistake: 0.04, prize: 4000 },
+  ] },
+  { id: 'pro', name: 'Pro League', entry: 2000, races: [
+    { id: 'p1', title: 'Dockside Duel',     name: 'Turbo Tina',   car: 'coupe-blue',   power: 1.21, react: 0.17, shiftRpm: 0.95, mistake: 0.05, prize: 4000 },
+    { id: 'p2', title: 'Canyon Run',        name: 'Gearhead Gus', car: 'sport-yellow', power: 1.23, react: 0.16, shiftRpm: 0.95, mistake: 0.05, prize: 4600 },
+    { id: 'p3', title: 'Airfield Sprint',   name: 'Ace Archer',   car: 'coupe-green',  power: 1.24, react: 0.15, shiftRpm: 0.96, mistake: 0.04, prize: 5300 },
+    { id: 'p4', title: 'Salt Flat Showdown', name: 'Boost Bella', car: 'coupe-purple', power: 1.28, react: 0.15, shiftRpm: 0.96, mistake: 0.04, prize: 6200 },
+    { id: 'p5', title: 'Mountain Pass',     name: 'Iron Ivan',    car: 'muscle-black', power: 1.32, react: 0.14, shiftRpm: 0.96, mistake: 0.03, prize: 7400 },
+    { id: 'p6', title: 'Pro Finals',        name: 'Blaze Bonnie', car: 'coupe-orange', power: 1.36, react: 0.13, shiftRpm: 0.97, mistake: 0.03, prize: 10000 },
+  ] },
+  { id: 'legend', name: 'Legends', entry: 6000, races: [
+    { id: 'l1', title: 'Neon Circuit',      name: 'Volt Victor',  car: 'super-blue',   power: 1.45, react: 0.13, shiftRpm: 0.96, mistake: 0.03, prize: 12000 },
+    { id: 'l2', title: 'Desert Dragstrip',  name: 'Dusty Dee',    car: 'super-yellow', power: 1.50, react: 0.12, shiftRpm: 0.96, mistake: 0.03, prize: 13500 },
+    { id: 'l3', title: 'Skyline Strip',     name: 'Nova Nate',    car: 'super-white',  power: 1.54, react: 0.12, shiftRpm: 0.97, mistake: 0.02, prize: 15500 },
+    { id: 'l4', title: 'Midnight Masters',  name: 'Shadow Shay',  car: 'super-black',  power: 1.59, react: 0.11, shiftRpm: 0.97, mistake: 0.02, prize: 18000 },
+    { id: 'l5', title: 'World Qualifier',   name: 'Lightning Lou', car: 'super-red',   power: 1.67, react: 0.11, shiftRpm: 0.97, mistake: 0.02, prize: 21000 },
+    { id: 'l6', title: 'The Final Mile',    name: 'The Legend',   car: 'super-black',  power: 1.75, react: 0.10, shiftRpm: 0.98, mistake: 0.01, prize: 30000 },
+  ] },
 ];
+// one flat list of every race, in order (each remembers its league and the league's entry fee)
+const RACES = LEAGUES.flatMap((lg, li) => lg.races.map(r => Object.assign(r, { league: li, entry: lg.entry })));
+const ENTRY_FEE = LEAGUES[0].entry;
 // A free warm-up race: it pays a little, so you can always earn a bit of cash
 const PRACTICE = { id: 'practice', title: 'Practice Run', name: 'Old Banger', car: 'muscle-black', power: 0.80, react: 0.40, shiftRpm: 0.84, mistake: 0.16, entry: 0, prize: 200 };
 const raceById = id => id === 'practice' ? PRACTICE : RACES.find(r => r.id === id);
-const SKINS = ['red', 'yellow', 'green', 'black', 'blue', 'white'].flatMap(c => ['muscle-' + c, 'sport-' + c]);
+const SKINS = [
+  ...['red', 'yellow', 'green', 'black', 'blue', 'white'].flatMap(c => ['muscle-' + c, 'sport-' + c]),
+  'coupe-orange', 'coupe-purple', 'coupe-green', 'coupe-blue',
+  'super-red', 'super-white', 'super-black', 'super-yellow', 'super-blue',
+];
 
 // ---------------------------------------------------------------
 // Saved game: cash, cars you own, upgrades and races you have won (kept in the browser)
@@ -187,6 +229,8 @@ const Save = {
     // Shortcut for showing off: ?cash=50000 in the address sets your cash
     const c = parseInt(new URLSearchParams(location.search).get('cash'), 10);
     if (c >= 0) { this.data.cash = c; this.store(); }
+    // Another one for showing off: ?unlock=1 opens every league and every shop page
+    if (new URLSearchParams(location.search).get('unlock')) { for (const r of RACES) this.data.beaten[r.id] = true; this.store(); }
   },
   store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.data)); } catch (e) { /* storage blocked */ } },
   reset() { this.data = this.fresh(); this.store(); },
@@ -195,20 +239,25 @@ const Save = {
   spend(n) { if (this.data.cash < n) return false; this.data.cash -= n; this.store(); return true; },
   owns(id) { return this.data.owned.includes(id); },
   buyCar(car) {
-    if (this.owns(car.id) || !this.spend(car.price)) return false;
+    if (this.owns(car.id) || !this.carOpen(car) || !this.spend(car.price)) return false;
     this.data.owned.push(car.id); this.data.current = car.id; this.store(); return true;
   },
   drive(id) { if (this.owns(id)) { this.data.current = id; this.store(); } },
   car() { return this.data.current ? carById(this.data.current) : null; },
   level(carId, key) { return (this.data.upgrades[carId] && this.data.upgrades[carId][key]) || 0; },
+  upgradeCost(car, up) { const lv = this.level(car.id, up.key); return lv >= up.costs.length ? 0 : up.costs[lv] * car.upMult; },
   buyUpgrade(carId, up) {
     const lv = this.level(carId, up.key);
-    if (lv >= up.costs.length || !this.spend(up.costs[lv])) return false;
+    if (lv >= up.costs.length || !this.spend(this.upgradeCost(carById(carId), up))) return false;
     (this.data.upgrades[carId] = this.data.upgrades[carId] || {})[up.key] = lv + 1; this.store(); return true;
   },
   beaten(id) { return !!this.data.beaten[id]; },
   markBeaten(id) { this.data.beaten[id] = true; this.store(); },
   unlocked(index) { return index === 0 || this.beaten(RACES[index - 1].id); },
+  // A league opens when you have beaten the last race of the league before it; cars of that tier open with it
+  leagueOpen(li) { return li === 0 || this.beaten(LEAGUES[li - 1].races[LEAGUES[li - 1].races.length - 1].id); },
+  carOpen(car) { return this.leagueOpen(car.tier); },
+  leagueDone(li) { return LEAGUES[li].races.every(r => this.beaten(r.id)); },
 
   // The Racer for the player's current car, with its upgrades applied
   makeRacer() {
@@ -371,7 +420,7 @@ class MenuScene extends Phaser.Scene {
     t(this, W / 2, 122, car ? 'Your car: ' + car.name : 'You have no car yet - visit the Car Shop!', 15, car ? '#ffffff' : '#ffcc80', { stroke: true });
 
     const has = !!car;
-    const b1 = uiButton(this, 170, 170, 250, 44, 'STREET RACES', () => this.scene.start('select'), { enabled: has });
+    const b1 = uiButton(this, 170, 170, 250, 44, 'RACES', () => this.scene.start('select'), { enabled: has });
     const b2 = uiButton(this, 470, 170, 250, 44, 'PRACTICE (free)', () => this.scene.start('race', { raceId: 'practice' }), { enabled: has });
     uiButton(this, 170, 222, 250, 44, 'CAR SHOP', () => this.scene.start('shop'), { fill: has ? 0x2a2a3a : 0x6b4a00 });
     uiButton(this, 470, 222, 250, 44, 'UPGRADES', () => this.scene.start('upgrades'), { enabled: has });
@@ -397,41 +446,55 @@ class MenuScene extends Phaser.Scene {
 }
 
 // ---------------------------------------------------------------
-// Car shop: three starter cars
+// Car shop: three pages of cars. Pro and Legend cars open up as you win the leagues.
 // ---------------------------------------------------------------
+let shopPage = 0;       // remembered while you move between menus
 class ShopScene extends Phaser.Scene {
   constructor() { super('shop'); }
 
   create() {
     menuBackdrop(this);
     backButton(this);
+    const page = shopPage;
     t(this, W / 2, 24, 'CAR SHOP', 28, '#ffd54a', { bold: true, stroke: true });
     t(this, W - 12, 24, money(Save.cash), 20, '#69f0ae', { bold: true, stroke: true, ox: 1 });
 
-    CARS.forEach((car, i) => {
-      const x = 110 + i * 210, top = 46;
-      darkPanel(this, x, top + 150, 196, 300);
-      t(this, x, top + 22, car.name, 21, '#ffffff', { bold: true });
-      carPicture(this, car.skin, x, top + 70, 1.6);
+    // page tabs
+    TIER_NAMES.forEach((name, i) => {
+      const open = Save.leagueOpen(i), here = i === page;
+      uiButton(this, 150 + i * 170, 54, 160, 24, (open ? '' : '🔒 ') + name, () => { shopPage = i; this.scene.restart(); },
+        { size: 12, fill: here ? 0x6b4a00 : 0x2a2a3a, stroke: here ? 0xffd54a : 0x777788, color: open ? '#ffffff' : '#9a9ab0' });
+    });
+
+    const open = Save.leagueOpen(page);
+    CARS.filter(c => c.tier === page).forEach((car, i) => {
+      const x = 110 + i * 210, top = 62;
+      darkPanel(this, x, top + 140, 196, 280);
+      t(this, x, top + 18, car.name, 21, open ? '#ffffff' : '#9a9ab0', { bold: true });
+      if (open) carPicture(this, car.skin, x, top + 62, 1.6);
+      else t(this, x, top + 62, '?', 40, '#6a6a7c', { bold: true });
       Object.entries(car.stars).forEach(([label, n], r) => {
-        const y = top + 120 + r * 20;
+        const y = top + 106 + r * 19;
         t(this, x - 88, y, label, 12, '#c8c8d8', { ox: 0 });
-        for (let s = 0; s < 5; s++) this.add.rectangle(x + 10 + s * 15, y, 12, 10, s < n ? 0xffd54a : 0x3a3a4a);
+        for (let s2 = 0; s2 < 5; s2++) this.add.rectangle(x + 10 + s2 * 15, y, 12, 10, s2 < n ? 0xffd54a : 0x3a3a4a);
       });
-      t(this, x, top + 196, car.blurb, 12, '#c8c8d8', { align: 'center', wrap: 172 });
-      const owned = Save.owns(car.id), driving = Save.data.current === car.id;
-      if (!owned) {
+      t(this, x, top + 178, car.blurb, 12, '#c8c8d8', { align: 'center', wrap: 172 });
+      const owned = Save.owns(car.id), driving = Save.data.current === car.id, by = top + 244;
+      if (!open) {
+        uiButton(this, x, by, 176, 38, 'LOCKED - win the ' + LEAGUES[page - 1].name, () => {}, { enabled: false, size: 12 });
+      } else if (!owned) {
         const afford = Save.cash >= car.price;
-        uiButton(this, x, top + 262, 160, 38, afford ? 'BUY  ' + money(car.price) : money(car.price) + ' - need cash', () => {
+        uiButton(this, x, by, 160, 38, afford ? 'BUY  ' + money(car.price) : money(car.price) + ' - need cash', () => {
           if (Save.buyCar(car)) this.scene.restart();
         }, { enabled: afford, fill: afford ? 0x1b6b3a : 0x2a2a3a, stroke: afford ? 0x69f0ae : 0x777788, size: 15 });
       } else if (driving) {
-        uiButton(this, x, top + 262, 160, 38, 'DRIVING', () => {}, { enabled: false, size: 16 });
+        uiButton(this, x, by, 160, 38, 'DRIVING', () => {}, { enabled: false, size: 16 });
       } else {
-        uiButton(this, x, top + 262, 160, 38, 'DRIVE THIS', () => { Save.drive(car.id); this.scene.restart(); }, { size: 16 });
+        uiButton(this, x, by, 160, 38, 'DRIVE THIS', () => { Save.drive(car.id); this.scene.restart(); }, { size: 16 });
       }
     });
-    t(this, W / 2, 352, 'Cars are kept for good. Upgrades belong to the car you put them on.', 12, '#dddddd', { stroke: true });
+    t(this, W / 2, 352, page === 0 ? 'Cars are kept for good. Upgrades belong to the car you put them on.'
+      : open ? 'Faster cars cost more to upgrade, but they are worth it.' : 'Beat the last racer of the ' + LEAGUES[page - 1].name + ' league to open this page.', 12, '#dddddd', { stroke: true });
   }
 }
 
@@ -458,7 +521,7 @@ class UpgradeScene extends Phaser.Scene {
       t(this, 40, y + 10, up.desc, 12, '#c8c8d8', { ox: 0 });
       for (let s = 0; s < up.costs.length; s++) this.add.rectangle(330 + s * 24, y, 18, 18, s < lv ? 0xffd54a : 0x3a3a4a).setStrokeStyle(1, 0x777788);
       const maxed = lv >= up.costs.length;
-      const cost = maxed ? 0 : up.costs[lv];
+      const cost = Save.upgradeCost(car, up);
       const afford = !maxed && Save.cash >= cost;
       uiButton(this, 520, y, 170, 36, maxed ? 'MAXED' : 'BUY  ' + money(cost), () => {
         if (Save.buyUpgrade(car.id, up)) this.scene.restart();
@@ -469,33 +532,49 @@ class UpgradeScene extends Phaser.Scene {
 }
 
 // ---------------------------------------------------------------
-// Street race list
+// Race list: one tab for each league
 // ---------------------------------------------------------------
+let leaguePick = -1;      // which league tab is showing (-1 = pick the one you are working on)
 class SelectScene extends Phaser.Scene {
   constructor() { super('select'); }
 
   create() {
     menuBackdrop(this);
     backButton(this);
-    t(this, W / 2, 20, 'STREET RACES', 26, '#ffd54a', { bold: true, stroke: true });
-    t(this, W - 12, 14, money(Save.cash), 18, '#69f0ae', { bold: true, stroke: true, ox: 1 });
-    t(this, W - 12, 32, 'Entry fee ' + money(ENTRY_FEE), 12, '#ffffff', { stroke: true, ox: 1 });
-    darkPanel(this, W / 2, 190, 624, 300);
+    if (leaguePick < 0 || !Save.leagueOpen(leaguePick)) {
+      // start on the first league you have not finished yet
+      leaguePick = 0;
+      while (leaguePick < LEAGUES.length - 1 && Save.leagueDone(leaguePick)) leaguePick++;
+    }
+    const li = leaguePick, lg = LEAGUES[li];
+    t(this, W - 12, 12, money(Save.cash), 17, '#69f0ae', { bold: true, stroke: true, ox: 1 });
+    t(this, W - 12, 30, 'Entry ' + money(lg.entry), 12, '#ffffff', { stroke: true, ox: 1 });
+    LEAGUES.forEach((l, i) => {
+      const open = Save.leagueOpen(i), here = i === li;
+      uiButton(this, 190 + i * 128, 20, 120, 28, (open ? '' : '🔒 ') + l.name, () => { leaguePick = i; this.scene.restart(); },
+        { size: 13, enabled: open, fill: here ? 0x6b4a00 : 0x2a2a3a, stroke: here ? 0xffd54a : 0x777788 });
+      if (Save.leagueDone(i)) t(this, 190 + i * 128 + 52, 9, '✓', 12, '#69f0ae', { bold: true });
+    });
+    darkPanel(this, W / 2, 192, 624, 296);
 
-    RACES.forEach((race, i) => {
-      const y = 62 + i * 33;
+    const n = lg.races.length, first = RACES.indexOf(lg.races[0]);
+    lg.races.forEach((race, k) => {
+      const y = 62 + k * 33, i = first + k;
       const open = Save.unlocked(i);
       const col = open ? '#ffffff' : '#6a6a7c';
-      t(this, 26, y, (i + 1) + '.  ' + race.title, 14, col, { bold: true, ox: 0 });
+      t(this, 26, y, (k + 1) + '.  ' + race.title, 14, col, { bold: true, ox: 0 });
       t(this, 232, y, open ? 'vs ' + race.name : '???', 12, open ? '#c8c8d8' : '#6a6a7c', { ox: 0 });
-      for (let s = 0; s < 8; s++) this.add.rectangle(372 + s * 9, y, 6, 12, s <= i ? (open ? 0xff7043 : 0x4a4a5a) : 0x2a2a38);
+      for (let s2 = 0; s2 < n; s2++) this.add.rectangle(372 + s2 * 9, y, 6, 12, s2 <= k ? (open ? 0xff7043 : 0x4a4a5a) : 0x2a2a38);
       t(this, 470, y, open ? 'Win ' + money(race.prize) : '', 13, '#69f0ae', { ox: 0 });
       if (Save.beaten(race.id)) t(this, 452, y, '✓', 15, '#69f0ae', { bold: true });
-      if (!open) { t(this, 560, y, 'LOCKED', 12, '#6a6a7c'); return; }
+      if (!open) { t(this, 566, y, 'LOCKED', 12, '#6a6a7c'); return; }
       const afford = Save.cash >= race.entry;
       uiButton(this, 566, y, 82, 26, afford ? 'RACE' : 'NO CASH', () => this.scene.start('race', { raceId: race.id }), { size: 13, enabled: afford });
     });
-    t(this, W / 2, 344, 'Beat a race to unlock the next one. Win and you get the prize; lose and the entry fee is gone.', 12, '#dddddd', { stroke: true });
+    const nextLg = LEAGUES[li + 1];
+    t(this, W / 2, 346, nextLg ? (Save.leagueOpen(li + 1) ? 'The ' + nextLg.name + ' league is open - and it has faster cars in the shop!'
+      : 'Beat ' + lg.races[n - 1].name + ' to open the ' + nextLg.name + ' league and its cars.')
+      : 'Beat ' + lg.races[n - 1].name + ' to become the champion!', 12, '#dddddd', { stroke: true });
   }
 }
 
@@ -794,7 +873,14 @@ class RaceScene extends Phaser.Scene {
     const rivalAt = r.finished ? this.aiLaunchAt + r.finishEt : Infinity;
     const won = !this.fouled && playerAt < rivalAt;
     this.won = won;
-    if (won) { Save.addCash(race.prize); if (race.id !== 'practice') Save.markBeaten(race.id); Sound.win(); } else Sound.lose();
+    let leagueNote = '';
+    if (won) {
+      const first = race.id !== 'practice' && !Save.beaten(race.id);
+      Save.addCash(race.prize); if (race.id !== 'practice') Save.markBeaten(race.id); Sound.win();
+      const lg = LEAGUES[race.league];
+      if (first && race.league !== undefined && lg.races[lg.races.length - 1] === race)
+        leagueNote = LEAGUES[race.league + 1] ? 'NEW LEAGUE OPEN: ' + LEAGUES[race.league + 1].name + '!  New cars are in the shop.' : 'YOU ARE THE CHAMPION OF DRAG RACER!';
+    } else Sound.lose();
     let newBest = false;
     if (p.finished && !this.fouled && (bestET === 0 || p.finishEt < bestET)) { bestET = p.finishEt; saveBest(); newBest = true; }
 
@@ -811,6 +897,8 @@ class RaceScene extends Phaser.Scene {
     lines.push(won ? 'Prize: +' + money(race.prize) + '     Cash: ' + money(Save.cash)
                    : (race.entry > 0 ? 'You lost the ' + money(race.entry) + ' entry fee.     ' : '') + 'Cash: ' + money(Save.cash));
 
+    if (leagueNote) lines.push(leagueNote);
+
     // what the main button does
     const idx = RACES.findIndex(x => x.id === race.id);
     let next = race;                                                    // default: race the same opponent again
@@ -824,7 +912,7 @@ class RaceScene extends Phaser.Scene {
     add(this.add.rectangle(W / 2, H / 2, W, H, 0x000000, 0.7).setDepth(90));
     add(this.add.rectangle(W / 2, 178, 540, 270, 0x1d1d28).setStrokeStyle(4, 0xffd54a).setDepth(91));
     add(this.add.text(W / 2, 82, title, { fontFamily: FONT, fontSize: '44px', fontStyle: 'bold', color, stroke: '#000', strokeThickness: 6 }).setOrigin(0.5).setDepth(92));
-    add(this.add.text(W / 2, 160, lines.join('\n'), { fontFamily: FONT, fontSize: '15px', color: '#ffffff', align: 'center', lineSpacing: 9 }).setOrigin(0.5).setDepth(92));
+    add(this.add.text(W / 2, leagueNote ? 152 : 160, lines.join('\n'), { fontFamily: FONT, fontSize: '15px', color: '#ffffff', align: 'center', lineSpacing: 9 }).setOrigin(0.5).setDepth(92));
     const main = uiButton(this, W / 2, 244, 380, 42, label, () => this.goNext(), { fill: 0xffd54a, stroke: 0x2a1a00, color: '#2a1a00', hover: 0xffe082, size: 17 });
     const menu = uiButton(this, W / 2, 292, 200, 30, 'Menu', () => this.goMenu(), { size: 14 });
     [main.box, menu.box].forEach(o => { o.setScrollFactor(0).setDepth(93); objs.push(o); });

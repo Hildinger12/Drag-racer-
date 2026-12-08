@@ -9,14 +9,14 @@ A pixel-art drag racing game made with [Phaser](https://phaser.io). Start with $
 - **M** turns the sound off.
 
 ## The game
-- **Car shop**: you start with $5,000 and can buy one of three starter cars (Brawler, Gold Rush, Bolt).
-- **Street races**: 8 races, each $500 to enter, getting harder each time. Beat a race to unlock the next and win prize money.
+- **Car shop**: you start with $5,000 and can buy one of three starter cars (Brawler, Gold Rush, Bolt). Two more pages hold Pro cars and Legend cars, which open up as you win the leagues.
+- **Leagues**: Street (8 races, $500 entry), Pro League (6 races, $2,000 entry) and Legends (6 races, $6,000 entry). Beat the last racer of a league to open the next one. Each race gets harder than the one before.
 - **Practice**: a free race against the Old Banger that pays a little, handy when you are broke.
-- **Upgrades**: engine, tires, nitro and gears, 3 levels each. You will need them for the later races.
-- Your progress saves in the browser. Add `?cash=20000` to the address for testing money.
+- **Upgrades**: engine, tires, nitro and gears, 3 levels each. Faster cars cost more to upgrade.
+- Your progress saves in the browser. For showing off, add `?cash=200000` and/or `?unlock=1` to the address to get money and open every league.
 
 ## Run it
 Open `index.html` in a browser (an internet connection is needed to load Phaser).
 
 ## Credits
-The car pictures are original pixel art drawn with the script in `tools/make_cars.py`. The track, crowd and lights are drawn by the game itself, and all sound is made in code. No outside art or sound files are used. Phaser is MIT licensed.
+The car pictures (muscle car, sports car, coupe and supercar) are original pixel art drawn with the script in `tools/make_cars.py`. The track, crowd and lights are drawn by the game itself, and all sound is made in code. No outside art or sound files are used. Phaser is MIT licensed.

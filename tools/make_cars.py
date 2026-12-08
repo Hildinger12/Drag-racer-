@@ -3,7 +3,7 @@
 Makes inside assets/cars/:
   <name>.png   96 x 32 car body facing right (the wheels are a separate picture so they can spin)
   wheel.png    16 x 16 wheel with spokes
-Cars: a classic muscle car and a modern sports car, each in six colours (red, yellow, green, black, blue, white).
+Cars: a classic muscle car and a modern sports car (six colours each), plus a fast coupe and a low supercar for the Pro and Legends leagues.
 Run it with:  python3 tools/make_cars.py   (needs the Pillow library)
 """
 import os
@@ -63,6 +63,51 @@ def sport(color):
     arches(d)
     return img
 
+
+ORANGE = (240, 125, 30, 255)
+PURPLE = (135, 65, 195, 255)
+STRIPE = (245, 245, 250, 255)
+GOLD = (255, 205, 70, 255)
+
+def coupe(color):
+    """Pro-league fastback: long hood, racing stripe, big rear wing, twin exhausts."""
+    img = Image.new('RGBA', (96, 32), (0, 0, 0, 0)); d = ImageDraw.Draw(img)
+    body = [(3, 25), (3, 16), (9, 14), (28, 13), (42, 6), (60, 6), (71, 12), (88, 14), (94, 18), (94, 25)]
+    d.polygon(body, fill=color, outline=BLACK)
+    d.polygon([(4, 21), (93, 21), (94, 25), (3, 25)], fill=shade(color, 0.7))
+    d.line([(9, 15), (28, 14)], fill=shade(color, 1.25))
+    d.rectangle([10, 12, 86, 13], fill=STRIPE)                                         # racing stripe along the top
+    d.polygon([(43, 11), (46, 7), (58, 7), (65, 11)], fill=GLASS)
+    d.line([(43, 11), (65, 11)], fill=GLASS_D)
+    d.rectangle([74, 14, 83, 15], fill=BLACK)                                          # hood vent
+    d.rectangle([88, 17, 92, 18], fill=HEAD)
+    d.rectangle([3, 16, 5, 19], fill=TAIL)
+    d.rectangle([2, 8, 15, 9], fill=BLACK); d.rectangle([4, 9, 5, 14], fill=BLACK); d.rectangle([12, 9, 13, 14], fill=BLACK)   # tall wing
+    d.rectangle([34, 16, 42, 18], fill=shade(color, 0.55))
+    d.rectangle([91, 22, 94, 24], fill=CHROME)
+    arches(d)
+    d.rectangle([0, 23, 3, 24], fill=(110, 110, 120, 255)); d.rectangle([0, 26, 3, 27], fill=(110, 110, 120, 255))
+    return img
+
+def supercar(color):
+    """Legends supercar: very low wedge, big canopy, tall wing on struts, gold trim."""
+    img = Image.new('RGBA', (96, 32), (0, 0, 0, 0)); d = ImageDraw.Draw(img)
+    body = [(3, 25), (3, 19), (12, 16), (38, 13), (50, 7), (66, 7), (80, 14), (94, 20), (94, 25)]
+    d.polygon(body, fill=color, outline=BLACK)
+    d.polygon([(4, 22), (93, 22), (94, 25), (3, 25)], fill=shade(color, 0.65))
+    d.line([(12, 17), (38, 14)], fill=shade(color, 1.3)); d.line([(80, 15), (93, 21)], fill=shade(color, 1.3))
+    d.polygon([(49, 12), (52, 8), (65, 8), (74, 13)], fill=GLASS)                      # big canopy
+    d.line([(49, 12), (74, 12)], fill=GLASS_D)
+    d.rectangle([54, 15, 62, 17], fill=BLACK)                                          # side intake
+    d.line([(8, 20), (92, 22)], fill=GOLD)                                             # gold trim line
+    d.rectangle([86, 18, 92, 19], fill=HEAD)
+    d.rectangle([3, 19, 5, 21], fill=TAIL)
+    d.rectangle([0, 6, 16, 7], fill=BLACK); d.rectangle([3, 7, 4, 16], fill=BLACK); d.rectangle([12, 7, 13, 16], fill=BLACK)   # wing + struts
+    d.rectangle([0, 6, 2, 7], fill=GOLD)
+    d.rectangle([91, 23, 94, 24], fill=CHROME)
+    arches(d)
+    return img
+
 COLORS = {
     'red': (205, 40, 45, 255), 'yellow': (238, 190, 40, 255), 'green': (40, 150, 70, 255),
     'black': (45, 45, 55, 255), 'blue': (45, 100, 215, 255), 'white': (235, 238, 245, 255),
@@ -71,6 +116,10 @@ CARS = {}
 for cname, col in COLORS.items():
     CARS['muscle-' + cname] = muscle(col)
     CARS['sport-' + cname] = sport(col)
+CARS['coupe-orange'] = coupe(ORANGE); CARS['coupe-purple'] = coupe(PURPLE)
+CARS['coupe-green'] = coupe(COLORS['green']); CARS['coupe-blue'] = coupe(COLORS['blue'])
+for cname in ('red', 'white', 'black', 'yellow', 'blue'):
+    CARS['super-' + cname] = supercar(COLORS[cname])
 for name, img in CARS.items():
     img.save(f'{OUT}/{name}.png')
 
